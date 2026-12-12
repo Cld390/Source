@@ -1,0 +1,2536 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local StatsService = game:GetService("Stats")
+local MarketplaceService = game:GetService("MarketplaceService")
+local TeleportService = game:GetService("TeleportService")
+local GuiService = game:GetService("GuiService")
+
+local runtimeEnvironment = _G
+if type(getgenv) == "function" then
+    local envOk, env = pcall(getgenv)
+    if envOk and type(env) == "table" then
+        runtimeEnvironment = env
+    end
+end
+
+local previousRuntime = runtimeEnvironment.EdgeHubRuntime
+if type(previousRuntime) == "table" and type(previousRuntime.Unload) == "function" then
+    pcall(previousRuntime.Unload)
+end
+
+local LOGO_URL = "https://raw.githubusercontent.com/Cld390/Source/refs/heads/main/file_00000000ae708211bdeba7990af6377c.png"
+local LOGO_URL_FALLBACK = "https://raw.githubusercontent.com/Cld390/Source/main/file_00000000ae708211bdeba7990af6377c.png"
+local LOGO_FILE = "EdgeHub_Claude_Logo.png"
+local function resolveLogoAsset()
+    local assetGetter = getcustomasset or getsynasset
+    local function validPng(data)
+        return type(data) == "string" and #data > 100 and string.sub(data, 1, 8) == "\137PNG\r\n\26\n"
+    end
+
+    if type(assetGetter) == "function" and type(isfile) == "function" then
+        local exists = false
+        pcall(function()
+            exists = isfile(LOGO_FILE)
+        end)
+        if exists then
+            local validCache = true
+            if type(readfile) == "function" then
+                local ok, cached = pcall(readfile, LOGO_FILE)
+                validCache = ok and validPng(cached)
+            end
+            if validCache then
+                local ok, asset = pcall(assetGetter, LOGO_FILE)
+                if ok and type(asset) == "string" and asset ~= "" then
+                    return asset
+                end
+            end
+        end
+    end
+
+    local urls = {LOGO_URL, LOGO_URL_FALLBACK}
+    local body
+    local httpRequest = request
+    if type(httpRequest) ~= "function" and type(http_request) == "function" then
+        httpRequest = http_request
+    end
+    if type(httpRequest) ~= "function" and syn and type(syn.request) == "function" then
+        httpRequest = syn.request
+    end
+
+    for _, url in ipairs(urls) do
+        if type(httpRequest) == "function" then
+            local ok, response = pcall(httpRequest, {Url = url, Method = "GET"})
+            if ok and type(response) == "table" then
+                local status = tonumber(response.StatusCode or response.Status or 0)
+                if validPng(response.Body) and (status == 0 or status == 200) then
+                    body = response.Body
+                    break
+                end
+            end
+        end
+        if not body then
+            pcall(function()
+                local downloaded = game:HttpGet(url)
+                if validPng(downloaded) then
+                    body = downloaded
+                end
+            end)
+        end
+        if body then
+            break
+        end
+    end
+
+    if body and type(writefile) == "function" and type(assetGetter) == "function" then
+        local wrote = pcall(writefile, LOGO_FILE, body)
+        if wrote then
+            local ok, asset = pcall(assetGetter, LOGO_FILE)
+            if ok and type(asset) == "string" and asset ~= "" then
+                return asset
+            end
+        end
+    end
+
+    return LOGO_URL
+end
+local LOGO_IMAGE = resolveLogoAsset()
+local Lucide = nil
+local LUCIDE_URL = "https://github.com/latte-soft/lucide-roblox/releases/latest/download/lucide-roblox.luau"
+pcall(function()
+    local source = game:HttpGet(LUCIDE_URL)
+    local chunk = loadstring(source)
+    assert(type(chunk) == "function", "Lucide loader did not compile")
+    local library = chunk()
+    assert(type(library) == "table", "Lucide module did not return a library")
+    assert(type(library.ImageLabel) == "function", "Lucide ImageLabel API unavailable")
+    Lucide = library
+end)
+local player = Players.LocalPlayer
+if not player then
+    return
+end
+
+local playerGui = player:WaitForChild("PlayerGui")
+local parentGui = playerGui
+if typeof(gethui) == "function" then
+    local ok, result = pcall(gethui)
+    if ok and result then
+        parentGui = result
+    end
+end
+
+for _, oldName in ipairs({"EdgeHubUI", "AmbientPremiumUI"}) do
+    local oldGui = parentGui:FindFirstChild(oldName)
+    if oldGui then
+        pcall(function() oldGui:Destroy() end)
+    end
+end
+
+local C = {
+    Background = Color3.fromRGB(16, 16, 18),
+    Panel = Color3.fromRGB(30, 30, 34),
+    Panel2 = Color3.fromRGB(40, 40, 45),
+    Selected = Color3.fromRGB(70, 70, 77),
+    Border = Color3.fromRGB(78, 80, 87),
+    Divider = Color3.fromRGB(58, 60, 66),
+    Text = Color3.fromRGB(232, 233, 237),
+    Muted = Color3.fromRGB(160, 162, 168),
+    Dim = Color3.fromRGB(112, 114, 120),
+    White = Color3.fromRGB(245, 246, 248),
+    Track = Color3.fromRGB(58, 60, 67),
+    Knob = Color3.fromRGB(218, 220, 225)
+}
+-- Glass style: translucent dark gray
+local T = {Window = 0.26, Card = 0.52, Field = 0.38, Select = 0.42, Popup = 0.06, Logo = 0.4}
+local GLASS_LINE = Color3.fromRGB(255, 255, 255)
+
+local globalConnections = {}
+local function trackConnection(connection)
+    table.insert(globalConnections, connection)
+    return connection
+end
+
+local function make(className, properties, parent)
+    local object = Instance.new(className)
+    for property, value in pairs(properties or {}) do
+        object[property] = value
+    end
+    object.Parent = parent
+    return object
+end
+
+local iconFallback = {
+    box = "◇", zap = "ϟ", ["person-standing"] = "♟", ["map-pin"] = "●",
+    monitor = "▣", crosshair = "⊕", settings = "⚙", ["user-round"] = "♙",
+    sun = "☼", palette = "◉", ["file-text"] = "▤", info = "ⓘ", users = "♟",
+    save = "▣", ["chevron-down"] = "⌄", search = "⌕", ["chevron-right"] = "›",
+    ["panel-left-open"] = "☰", ["panel-left-close"] = "☰", x = "×", check = "✓", refresh = "↻", trash = "⌫",
+    skull = "☠", eye = "◉", ["folder-open"] = "▤", ["trash-2"] = "⌫", ["refresh-cw"] = "↻", power = "⏻", ["rotate-ccw"] = "↺",
+    copy = "⧉", ["log-in"] = "→", shuffle = "⇄"
+}
+
+local function lucideIcon(parent, iconName, size, position, color, anchorPoint)
+    local icon
+    local iconProperties = {
+        Name = "Lucide_" .. iconName,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = position or UDim2.new(),
+        AnchorPoint = anchorPoint or Vector2.zero,
+        Size = UDim2.fromOffset(size, size),
+        ImageColor3 = color or C.White,
+        ScaleType = Enum.ScaleType.Fit,
+        ZIndex = parent:IsA("GuiObject") and parent.ZIndex + 2 or 2,
+        Parent = parent
+    }
+
+    if Lucide and type(Lucide.ImageLabel) == "function" then
+        local ok, result = pcall(function()
+            return Lucide.ImageLabel(iconName, size, iconProperties)
+        end)
+        if ok and typeof(result) == "Instance" and result:IsA("ImageLabel") then
+            icon = result
+            icon.Parent = parent
+            icon.Position = position or UDim2.new()
+            icon.AnchorPoint = anchorPoint or Vector2.zero
+            icon.Size = UDim2.fromOffset(size, size)
+            icon.ImageColor3 = color or C.White
+            icon.ZIndex = parent:IsA("GuiObject") and parent.ZIndex + 2 or 2
+            task.spawn(function()
+                pcall(function()
+                    game:GetService("ContentProvider"):PreloadAsync({icon})
+                end)
+            end)
+        end
+    end
+
+    if not icon and Lucide and type(Lucide.GetAsset) == "function" then
+        local ok, asset = pcall(function()
+            return Lucide.GetAsset(iconName, 48)
+        end)
+        if ok and asset then
+            local assetUrl, rectSize, rectOffset
+            pcall(function()
+                assetUrl = asset.Url
+                rectSize = asset.ImageRectSize
+                rectOffset = asset.ImageRectOffset
+            end)
+            if type(assetUrl) == "string" and assetUrl ~= "" then
+                icon = make("ImageLabel", {
+                    Name = "Lucide_" .. iconName,
+                    BackgroundTransparency = 1,
+                    BorderSizePixel = 0,
+                    Position = position or UDim2.new(),
+                    AnchorPoint = anchorPoint or Vector2.zero,
+                    Size = UDim2.fromOffset(size, size),
+                    Image = assetUrl,
+                    ImageRectSize = rectSize or Vector2.zero,
+                    ImageRectOffset = rectOffset or Vector2.zero,
+                    ImageColor3 = color or C.White,
+                    ScaleType = Enum.ScaleType.Fit,
+                    ZIndex = parent:IsA("GuiObject") and parent.ZIndex + 2 or 2
+                }, parent)
+            end
+        end
+    end
+
+    if icon then
+        return icon
+    end
+
+    return make("TextLabel", {
+        Name = "IconFallback_" .. iconName,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = position or UDim2.new(),
+        AnchorPoint = anchorPoint or Vector2.zero,
+        Size = UDim2.fromOffset(size, size),
+        Text = iconFallback[iconName] or "•",
+        Font = Enum.Font.GothamBold,
+        TextSize = math.max(14, size - 2),
+        TextColor3 = color or C.White,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ZIndex = parent:IsA("GuiObject") and parent.ZIndex + 2 or 2
+    }, parent)
+end
+
+local function corner(parent, radius)
+    return make("UICorner", {CornerRadius = UDim.new(0, radius or 10)}, parent)
+end
+
+local function stroke(parent, color, thickness, transparency)
+    return make("UIStroke", {
+        Color = color or C.Border,
+        Thickness = thickness or 1,
+        Transparency = transparency or 0,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    }, parent)
+end
+
+local function label(parent, text, size, position, dimensions, font, color, alignment)
+    return make("TextLabel", {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = text or "",
+        Font = font or Enum.Font.Gotham,
+        TextSize = size or 16,
+        TextColor3 = color or C.Text,
+        TextXAlignment = alignment or Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        Position = position or UDim2.new(),
+        Size = dimensions or UDim2.new(1, 0, 0, 24),
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = parent:IsA("GuiObject") and parent.ZIndex or 1
+    }, parent)
+end
+
+local gui = make("ScreenGui", {
+    Name = "EdgeHubUI",
+    IgnoreGuiInset = true,
+    ResetOnSpawn = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    DisplayOrder = 1000
+}, parentGui)
+
+local isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local DESIGN_W, DESIGN_H = 980, 720
+
+local main = make("Frame", {
+    Name = "Main",
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.fromScale(0.5, 0.5),
+    Size = UDim2.fromOffset(DESIGN_W, DESIGN_H),
+    BackgroundColor3 = C.Background,
+    BackgroundTransparency = T.Window,
+    BorderSizePixel = 0,
+    ClipsDescendants = true
+}, gui)
+corner(main, 16)
+stroke(main, GLASS_LINE, 1.2, 0.82)
+
+local scale = make("UIScale", {Scale = 1}, main)
+local camera = workspace.CurrentCamera
+local function resizeToViewport()
+    camera = workspace.CurrentCamera
+    if not camera then
+        return
+    end
+    local viewport = camera.ViewportSize
+    if isMobile then
+        -- Mobile: scale follows screen height (never fills the screen); window height adapts
+        local fitW = math.max(0.35, (viewport.X - 16) / DESIGN_W)
+        local fit = math.min(fitW, math.clamp(viewport.Y / 720, 0.5, 0.8))
+        local height = math.clamp((viewport.Y * 0.86) / fit, 460, DESIGN_H)
+        scale.Scale = math.min(fit, (viewport.Y - 16) / height)
+        main.Size = UDim2.fromOffset(DESIGN_W, height)
+    else
+        local fitX = math.max(0.35, (viewport.X - 20) / DESIGN_W)
+        local fitY = math.max(0.35, (viewport.Y - 20) / DESIGN_H)
+        scale.Scale = math.min(1, fitX, fitY)
+    end
+end
+resizeToViewport()
+if camera then
+    trackConnection(camera:GetPropertyChangedSignal("ViewportSize"):Connect(resizeToViewport))
+end
+
+local floatingButton = make("ImageButton", {
+    Name = "AmbientFloatingToggle",
+    AnchorPoint = Vector2.new(0, 0.5),
+    Position = UDim2.new(0, 12, 0.5, 0),
+    Size = UDim2.fromOffset(50, 50),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Image = LOGO_IMAGE,
+    ImageColor3 = C.White,
+    ImageTransparency = 0,
+    ScaleType = Enum.ScaleType.Fit,
+    AutoButtonColor = false,
+    ZIndex = 120
+}, gui)
+floatingButton.Active = true
+
+local floatingDrag = {
+    active = false,
+    inputType = nil,
+    activeInput = nil,
+    startPoint = nil,
+    startPosition = nil,
+    moved = false
+}
+
+local function toggleMainFromFloating()
+    main.Visible = not main.Visible
+end
+
+floatingButton.InputBegan:Connect(function(input)
+    local inputType = input.UserInputType
+    if inputType ~= Enum.UserInputType.MouseButton1 and inputType ~= Enum.UserInputType.Touch then
+        return
+    end
+
+    floatingDrag.active = true
+    floatingDrag.inputType = inputType
+    floatingDrag.activeInput = input
+    floatingDrag.startPoint = Vector2.new(input.Position.X, input.Position.Y)
+    floatingDrag.startPosition = floatingButton.AbsolutePosition
+    floatingDrag.moved = false
+end)
+
+trackConnection(UserInputService.InputChanged:Connect(function(input)
+    if not floatingDrag.active then
+        return
+    end
+
+    local isPointerMove =
+        (floatingDrag.inputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)
+        or (floatingDrag.inputType == Enum.UserInputType.Touch and input.UserInputType == Enum.UserInputType.Touch)
+
+    if not isPointerMove then
+        return
+    end
+
+    local pointer = Vector2.new(input.Position.X, input.Position.Y)
+    local delta = pointer - floatingDrag.startPoint
+    if not floatingDrag.moved and delta.Magnitude < 6 then
+        return
+    end
+    floatingDrag.moved = true
+
+    local currentCamera = workspace.CurrentCamera
+    local viewport = currentCamera and currentCamera.ViewportSize or Vector2.new(1920, 1080)
+    local buttonSize = floatingButton.AbsoluteSize
+    local targetX = math.clamp(floatingDrag.startPosition.X + delta.X, 0, math.max(0, viewport.X - buttonSize.X))
+    local targetY = math.clamp(floatingDrag.startPosition.Y + delta.Y, 0, math.max(0, viewport.Y - buttonSize.Y))
+    local centeredYOffset = targetY + (buttonSize.Y * 0.5) - (viewport.Y * 0.5)
+
+    floatingButton.Position = UDim2.new(0, targetX, 0.5, centeredYOffset)
+end))
+
+trackConnection(UserInputService.InputEnded:Connect(function(input)
+    if not floatingDrag.active then
+        return
+    end
+
+    local endedMouse = floatingDrag.inputType == Enum.UserInputType.MouseButton1
+        and input.UserInputType == Enum.UserInputType.MouseButton1
+    local endedTouch = floatingDrag.inputType == Enum.UserInputType.Touch
+        and input.UserInputType == Enum.UserInputType.Touch
+        and input == floatingDrag.activeInput
+
+    if not endedMouse and not endedTouch then
+        return
+    end
+
+    local wasDragged = floatingDrag.moved
+    floatingDrag.active = false
+    floatingDrag.inputType = nil
+    floatingDrag.activeInput = nil
+    floatingDrag.startPoint = nil
+    floatingDrag.startPosition = nil
+    floatingDrag.moved = false
+
+    if not wasDragged then
+        toggleMainFromFloating()
+    end
+end))
+
+local header = make("Frame", {
+    Name = "Header",
+    Position = UDim2.fromOffset(0, 0),
+    Size = UDim2.new(1, 0, 0, 92),
+    BackgroundColor3 = C.Background,
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Active = true
+}, main)
+
+local dragHandle = make("Frame", {
+    Name = "DragHandle",
+    Position = UDim2.fromOffset(0, 0),
+    Size = UDim2.new(1, 0, 0, 82),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Active = true,
+    ZIndex = 1
+}, header)
+
+local logo = make("ImageLabel", {
+    Name = "Logo",
+    Position = UDim2.fromOffset(18, 21),
+    Size = UDim2.fromOffset(48, 48),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Image = LOGO_IMAGE,
+    ImageColor3 = C.White,
+    ImageTransparency = 0,
+    ScaleType = Enum.ScaleType.Fit,
+    ZIndex = 3
+}, header)
+
+label(header, "Edge Hub", 28, UDim2.fromOffset(86, 27), UDim2.fromOffset(220, 36), Enum.Font.GothamBold, C.White)
+
+local selectedConfig = nil
+local configName = "ambient_patch"
+local updateFileLabel = function() end -- configs are managed from the Config tab
+local openSearch, closeSearch
+
+-- All header elements share the logo vertical center (y = 45)
+local HEADER_CY = 45
+local searchButton = make("TextButton", {
+    Name = "SearchButton",
+    AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -20, 0, HEADER_CY),
+    Size = UDim2.fromOffset(46, 46),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Text = "",
+    AutoButtonColor = false,
+    ZIndex = 6
+}, header)
+lucideIcon(searchButton, "search", 26, UDim2.new(0.5, 0, 0.5, 0), C.White, Vector2.new(0.5, 0.5))
+
+-- Search field: icon, text box and clear button are siblings (no UIPadding) so the icon stays in place
+local searchField = make("Frame", {
+    Name = "SearchField",
+    AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -18, 0, HEADER_CY),
+    Size = UDim2.fromOffset(340, 46),
+    BackgroundColor3 = C.Panel2,
+    BackgroundTransparency = T.Field,
+    BorderSizePixel = 0,
+    Visible = false,
+    ZIndex = 205
+}, header)
+corner(searchField, 12)
+stroke(searchField, GLASS_LINE, 1.1, 0.8)
+lucideIcon(searchField, "search", 21, UDim2.new(0, 15, 0.5, 0), C.Muted, Vector2.new(0, 0.5))
+local searchBox = make("TextBox", {
+    Name = "SearchBox",
+    Position = UDim2.fromOffset(46, 0),
+    Size = UDim2.new(1, -88, 1, 0),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Text = "",
+    PlaceholderText = "Search controls or tabs...",
+    PlaceholderColor3 = C.Dim,
+    TextColor3 = C.Text,
+    Font = Enum.Font.Gotham,
+    TextSize = 16,
+    ClearTextOnFocus = false,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    ZIndex = 206
+}, searchField)
+local searchClose = make("TextButton", {
+    Name = "SearchClose",
+    AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -8, 0.5, 0),
+    Size = UDim2.fromOffset(30, 30),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Text = "",
+    AutoButtonColor = false,
+    ZIndex = 208
+}, searchField)
+lucideIcon(searchClose, "x", 17, UDim2.new(0.5, 0, 0.5, 0), C.Muted, Vector2.new(0.5, 0.5))
+
+local sidebar = make("Frame", {
+    Name = "Sidebar",
+    Position = UDim2.fromOffset(0, 92),
+    Size = UDim2.new(0, 250, 1, -92),
+    BackgroundColor3 = C.Background,
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0
+}, main)
+make("Frame", {
+    Position = UDim2.new(1, -1, 0, 14),
+    Size = UDim2.new(0, 1, 1, -28),
+    BackgroundColor3 = GLASS_LINE,
+    BackgroundTransparency = 0.88,
+    BorderSizePixel = 0
+}, sidebar)
+label(sidebar, "GENERAL", 13, UDim2.fromOffset(18, 15), UDim2.fromOffset(180, 25), Enum.Font.GothamBold, C.Muted)
+
+local navScroll = make("ScrollingFrame", {
+    Name = "Navigation",
+    Position = UDim2.fromOffset(8, 49),
+    Size = UDim2.new(1, -17, 1, -128),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 0,
+    CanvasSize = UDim2.new(),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    ScrollingDirection = Enum.ScrollingDirection.Y
+}, sidebar)
+make("UIListLayout", {
+    Padding = UDim.new(0, 4),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, navScroll)
+
+local navItems = {
+    {"Information", "info"},
+    {"Survivor", "person-standing"},
+    {"Killer", "skull"},
+    {"Visual", "eye"},
+    {"Config", "settings"}
+}
+
+local activeTab = "Information"
+local navButtons = {}
+local function refreshNav()
+    for tabName, tabButton in pairs(navButtons) do
+        tabButton.BackgroundColor3 = C.Selected
+        tabButton.BackgroundTransparency = tabName == activeTab and T.Select or 1
+    end
+end
+local controlState = {}
+local activePopup = nil
+local searchQuery = ""
+local renderPage
+local liveLabels = {}
+local unloading = false
+controlState["Config|PREFERENCES & TOOLS|Auto Save"] = false
+
+for index, item in ipairs(navItems) do
+    local name, iconName = item[1], item[2]
+    local button = make("TextButton", {
+        Name = name:gsub("%W", "") .. "Tab",
+        Size = UDim2.new(1, 0, 0, 49),
+        BackgroundColor3 = C.Selected,
+        BackgroundTransparency = name == activeTab and T.Select or 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = index
+    }, navScroll)
+    corner(button, 10)
+    lucideIcon(button, iconName, 22, UDim2.new(0, 17, 0.5, 0), C.Text, Vector2.new(0, 0.5))
+    label(button, name, 17, UDim2.fromOffset(55, 0), UDim2.new(1, -65, 1, 0), Enum.Font.Gotham, C.Text)
+    navButtons[name] = button
+    button.MouseButton1Click:Connect(function()
+        activeTab = name
+        refreshNav()
+        if renderPage then
+            renderPage()
+        end
+    end)
+end
+
+label(sidebar, "v2.1.0", 12, UDim2.new(1, -80, 0, 15), UDim2.fromOffset(60, 25), Enum.Font.Gotham, C.Dim, Enum.TextXAlignment.Right)
+
+local HIDDEN_TEXT = "********"
+local nameHidden = false
+
+local profile = make("Frame", {
+    Name = "Profile",
+    AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, 10, 1, -12),
+    Size = UDim2.new(1, -30, 0, 56),
+    BackgroundColor3 = C.Panel2,
+    BackgroundTransparency = T.Field,
+    BorderSizePixel = 0
+}, sidebar)
+corner(profile, 14)
+stroke(profile, GLASS_LINE, 1, 0.85)
+
+local avatar = make("ImageLabel", {
+    Name = "Avatar",
+    Position = UDim2.fromOffset(10, 10),
+    Size = UDim2.fromOffset(36, 36),
+    BackgroundColor3 = C.Selected,
+    BackgroundTransparency = 0.3,
+    BorderSizePixel = 0,
+    Image = "",
+    ScaleType = Enum.ScaleType.Crop,
+    ZIndex = 3
+}, profile)
+corner(avatar, 18)
+task.spawn(function()
+    local ok, url = pcall(function()
+        return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+    end)
+    if ok and url and avatar.Parent then
+        avatar.Image = url
+    end
+end)
+
+local nameLabel = label(profile, "", 14, UDim2.fromOffset(56, 9), UDim2.new(1, -100, 0, 20), Enum.Font.GothamBold, C.White)
+local userLabel = label(profile, "", 11, UDim2.fromOffset(56, 29), UDim2.new(1, -100, 0, 18), Enum.Font.Gotham, C.Muted)
+local eyeButton = make("TextButton", {
+    Name = "HideName",
+    AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -8, 0.5, 0),
+    Size = UDim2.fromOffset(32, 32),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Text = "",
+    AutoButtonColor = false,
+    ZIndex = 4
+}, profile)
+local eyeIcon
+local function refreshProfile()
+    nameLabel.Text = nameHidden and HIDDEN_TEXT or player.DisplayName
+    userLabel.Text = nameHidden and ("@" .. HIDDEN_TEXT) or ("@" .. player.Name)
+    if eyeIcon then eyeIcon:Destroy() end
+    eyeIcon = lucideIcon(eyeButton, nameHidden and "eye-off" or "eye", 18, UDim2.new(0.5, 0, 0.5, 0), C.Muted, Vector2.new(0.5, 0.5))
+end
+refreshProfile()
+eyeButton.MouseButton1Click:Connect(function()
+    nameHidden = not nameHidden
+    refreshProfile()
+    if renderPage then renderPage() end
+end)
+
+local content = make("Frame", {
+    Name = "Content",
+    Position = UDim2.fromOffset(250, 92),
+    Size = UDim2.new(1, -250, 1, -92),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0
+}, main)
+
+local leftScroll = make("ScrollingFrame", {
+    Name = "LeftColumn",
+    Position = UDim2.fromOffset(8, 12),
+    Size = UDim2.new(0.5, -12, 1, -23),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 4,
+    ScrollBarImageColor3 = Color3.fromRGB(72, 73, 78),
+    ScrollBarImageTransparency = 0.2,
+    CanvasSize = UDim2.new(),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    ScrollingDirection = Enum.ScrollingDirection.Y
+}, content)
+local rightScroll = make("ScrollingFrame", {
+    Name = "RightColumn",
+    Position = UDim2.new(0.5, 4, 0, 12),
+    Size = UDim2.new(0.5, -12, 1, -23),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 4,
+    ScrollBarImageColor3 = Color3.fromRGB(72, 73, 78),
+    ScrollBarImageTransparency = 0.2,
+    CanvasSize = UDim2.new(),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    ScrollingDirection = Enum.ScrollingDirection.Y
+}, content)
+
+for _, column in ipairs({leftScroll, rightScroll}) do
+    make("UIListLayout", {
+        Padding = UDim.new(0, 7),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    }, column)
+    make("UIPadding", {
+        PaddingTop = UDim.new(0, 3),
+        PaddingLeft = UDim.new(0, 3),
+        PaddingRight = UDim.new(0, 5),
+        PaddingBottom = UDim.new(0, 8)
+    }, column)
+end
+
+local function item(labelText, kind, value, minimum, maximum, options)
+    return {
+        label = labelText,
+        type = kind,
+        value = value,
+        min = minimum,
+        max = maximum,
+        options = options
+    }
+end
+
+local function actionGroup(labelText, list, columns)
+    return {label = labelText, type = "actions", actions = list, columns = columns or 2}
+end
+
+local function tileGroup(labelText, sourceName, columns)
+    return {label = labelText, type = "tiles", source = sourceName, columns = columns or 2}
+end
+
+local tileSources = {}
+local actionHandlers = {}
+local configHelpers = {}
+
+local configNameItem = item("Config Name", "input", "ambient_patch")
+configNameItem.wide = true
+
+local function onOff(enabled)
+    return enabled and "On" or "Off"
+end
+
+-- ===== Info live (session / environment / server) =====
+local executedAt = os.clock()
+
+local function formatClock(seconds)
+    seconds = math.max(0, math.floor(seconds))
+    return string.format("%02d:%02d:%02d", math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60)
+end
+
+local function getExecutorName()
+    local name, version
+    if type(identifyexecutor) == "function" then
+        local ok, n, v = pcall(identifyexecutor)
+        if ok then name, version = n, v end
+    elseif type(getexecutorname) == "function" then
+        local ok, n = pcall(getexecutorname)
+        if ok then name = n end
+    end
+    if not name or name == "" then return "Unknown" end
+    if version and version ~= "" then return tostring(name) .. " " .. tostring(version) end
+    return tostring(name)
+end
+
+local function getDeviceName()
+    local ok, tenFoot = pcall(function() return GuiService:IsTenFootInterface() end)
+    if ok and tenFoot then return "Console" end
+    if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+        return "Mobile"
+    end
+    return "PC / Laptop"
+end
+
+local liveFps = "--"
+do
+    local frames, last = 0, os.clock()
+    trackConnection(RunService.RenderStepped:Connect(function()
+        frames += 1
+        local now = os.clock()
+        local elapsed = now - last
+        if elapsed < 0.5 then return end
+        liveFps = tostring(math.floor(frames / elapsed + 0.5))
+        frames, last = 0, now
+    end))
+end
+
+local function getPing()
+    local ping
+    pcall(function()
+        ping = math.floor(StatsService.Network.ServerStatsItem["Data Ping"]:GetValue() + 0.5)
+    end)
+    if not ping then
+        pcall(function() ping = math.floor(player:GetNetworkPing() * 1000 + 0.5) end)
+    end
+    return ping and (ping .. " ms") or "-- ms"
+end
+
+local gameName = "..."
+task.spawn(function()
+    local ok, data = pcall(function() return MarketplaceService:GetProductInfo(game.PlaceId) end)
+    if ok and type(data) == "table" and data.Name then gameName = data.Name end
+end)
+
+local joinServerId = ""
+local joinInputItem = item("Server ID", "input", "")
+joinInputItem.wide = true
+joinInputItem.placeholder = "Paste server ID"
+joinInputItem.transient = true
+joinInputItem.get = function() return joinServerId end
+joinInputItem.set = function(v) joinServerId = v end
+
+-- ===== EDGE HUB LIVE STATS =====
+local STATS_BASE = "https://statistik-live-default-rtdb.asia-southeast1.firebasedatabase.app/kinon_hub"
+local TOTAL_EXECUTIONS_URL = "https://statistik-8f1ed-default-rtdb.asia-southeast1.firebasedatabase.app/executions.json"
+local STATS_PATH = "/stats"
+local REPORT_STATS = true -- false = hanya membaca statistik, tidak mengirim eksekusi / presence
+local httpReq = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
+local statsHttp = game:GetService("HttpService")
+local statsSession = statsHttp:GenerateGUID(false)
+
+local Live = {
+    range = "7d", busy = false, lastFetch = 0,
+    total = "--", online = "--", topExecutor = "-", topExecutorN = "--", updated = "--:--",
+    chartValues = {}, chartLabels = {}
+}
+
+local function statsReq(method, path, body, query)
+    if not httpReq then return nil, "executor tidak punya request()" end
+    local url = STATS_BASE .. path .. ".json" .. (query and ("?" .. query) or "")
+    local ok, res = pcall(httpReq, {
+        Url = url, Method = method,
+        Headers = {["Content-Type"] = "application/json"},
+        Body = body ~= nil and statsHttp:JSONEncode(body) or nil
+    })
+    if not ok or type(res) ~= "table" then return nil, tostring(res) end
+    local code = tonumber(res.StatusCode or res.Status) or 0
+    if code < 200 or code >= 300 then return nil, "HTTP " .. tostring(code) end
+    local raw = res.Body
+    if raw == nil or raw == "" or raw == "null" then return nil, nil end
+    local okj, data = pcall(statsHttp.JSONDecode, statsHttp, raw)
+    if not okj then return nil, "respon rusak" end
+    return data, nil
+end
+
+local function totalExecutionsRequest(method, body)
+    if not httpReq then return nil, "executor tidak punya request()" end
+    local ok, res = pcall(httpReq, {
+        Url = TOTAL_EXECUTIONS_URL,
+        Method = method,
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = body ~= nil and statsHttp:JSONEncode(body) or nil
+    })
+    if not ok or type(res) ~= "table" then return nil, tostring(res) end
+    local code = tonumber(res.StatusCode or res.Status) or 0
+    if code < 200 or code >= 300 then return nil, "HTTP " .. tostring(code) end
+    local raw = res.Body
+    if raw == nil or raw == "" or raw == "null" then return 0, nil end
+    local decodedOk, data = pcall(statsHttp.JSONDecode, statsHttp, raw)
+    if not decodedOk then data = tonumber(raw) end
+    return tonumber(data) or 0, nil
+end
+
+local function utcDate(t) return os.date("!%Y-%m-%d", t) end
+local function utcHour(t) return os.date("!%H", t) end
+local function fmtNum(v)
+    local n = math.max(0, math.floor(tonumber(v) or 0))
+    local s = tostring(n):reverse():gsub("(%d%d%d)", "%1,"):reverse()
+    if s:sub(1, 1) == "," then s = s:sub(2) end
+    return s
+end
+local function incrStat(path) statsReq("PUT", STATS_PATH .. path, {[".sv"] = {increment = 1}}) end
+
+local function sanitizedExecutor()
+    local name = "Unknown"
+    pcall(function()
+        if identifyexecutor then
+            local e = identifyexecutor()
+            if type(e) == "string" and e ~= "" then
+                name = (e:gsub("[^%w%._%-%s]", "")):sub(1, 32)
+            end
+        end
+    end)
+    return name
+end
+
+-- hitung eksekusi + presence (online)
+if REPORT_STATS and httpReq then
+    task.spawn(function()
+        local now = os.time()
+        local day, hour = utcDate(now), utcHour(now)
+        totalExecutionsRequest("PUT", { [".sv"] = { increment = 1 } })
+        incrStat("/daily/" .. day)
+        incrStat("/hourly/" .. day .. "/" .. hour)
+        incrStat("/users/" .. player.UserId .. "/count")
+        statsReq("PATCH", STATS_PATH .. "/users/" .. player.UserId, {n = player.Name, t = now})
+    end)
+    task.spawn(function()
+        local path = STATS_PATH .. "/live/" .. statsSession
+        local executor = sanitizedExecutor()
+        while not unloading do
+            statsReq("PUT", path, {last_seen = os.time(), executor = executor})
+            task.wait(15)
+        end
+        statsReq("DELETE", path)
+    end)
+end
+
+function Live.setRangeUI()
+    for key, b in pairs(Live.rangeBtns or {}) do
+        if b.Parent then
+            local on = key == Live.range
+            b.BackgroundTransparency = on and T.Select or 1
+            b.TextColor3 = on and C.White or C.Muted
+        end
+    end
+end
+
+function Live.drawChart()
+    if not (Live.bars and Live.bars.Parent and Live.axis and Live.axis.Parent) then return end
+    for _, ch in ipairs(Live.bars:GetChildren()) do if ch:IsA("GuiObject") then ch:Destroy() end end
+    for _, ch in ipairs(Live.axis:GetChildren()) do if ch:IsA("GuiObject") then ch:Destroy() end end
+    local values, labels = Live.chartValues, Live.chartLabels
+    local maxV, sum = 1, 0
+    for _, v in ipairs(values) do
+        v = math.max(0, tonumber(v) or 0)
+        maxV, sum = math.max(maxV, v), sum + v
+    end
+    Live.chartMeta.Text = Live.range == "24h" and "per 2 jam" or "per hari"
+    Live.chartSum.Text = fmtNum(sum) .. " total"
+    local n = math.max(1, #values)
+    for i, v in ipairs(values) do
+        local slot = make("Frame", {LayoutOrder = i, Size = UDim2.new(1 / n, -3, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0}, Live.bars)
+        local h = math.max(3, math.floor((math.max(0, tonumber(v) or 0) / maxV) * 86))
+        local bar = make("Frame", {
+            AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, 0),
+            Size = UDim2.new(0.56, 0, 0, h), BackgroundColor3 = C.Knob, BorderSizePixel = 0
+        }, slot)
+        corner(bar, 3)
+        local ax = make("Frame", {LayoutOrder = i, Size = UDim2.new(1 / n, -3, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0}, Live.axis)
+        label(ax, tostring(labels[i] or ""), n > 14 and 10 or 11, UDim2.new(), UDim2.fromScale(1, 1), Enum.Font.Gotham, C.Muted, Enum.TextXAlignment.Center)
+    end
+end
+
+function Live.redraw()
+    Live.drawChart()
+end
+
+local function refreshStats()
+    if Live.busy then return end
+    Live.busy = true
+    pcall(function()
+        local now, anyOk = os.time(), false
+        local totalValue, totalErr = totalExecutionsRequest("GET")
+        if not totalErr then
+            Live.total = fmtNum(totalValue)
+            anyOk = true
+        end
+        local function get(path, q)
+            local d, e = statsReq("GET", STATS_PATH .. path, nil, q)
+            if not e then anyOk = true end
+            return d
+        end
+        local liveData = get("/live")
+        local daily = get("/daily")
+        if type(daily) ~= "table" then daily = {} end
+        local liveCount, execCount = 0, {}
+        if type(liveData) == "table" then
+            for _, en in pairs(liveData) do
+                if type(en) == "table" and now - (tonumber(en.last_seen) or 0) <= 45 then
+                    liveCount += 1
+                    local ex = tostring(en.executor or "Unknown")
+                    execCount[ex] = (execCount[ex] or 0) + 1
+                end
+            end
+        end
+        local topName, topN = "-", 0
+        for name, count in pairs(execCount) do
+            if count > topN then topName, topN = name, count end
+        end
+
+        local range = Live.range
+        local chart, labels = {}, {}
+        if range == "24h" then
+            local curH = math.floor(now / 3600)
+            local first = curH - 23
+            local byDay = {}
+            for h = first, curH do
+                local dayKey = utcDate(h * 3600)
+                if byDay[dayKey] == nil then
+                    local d = get("/hourly/" .. dayKey)
+                    byDay[dayKey] = type(d) == "table" and d or {}
+                end
+            end
+            for g = 0, 11 do
+                local h1 = first + g * 2
+                local s1, s2 = h1 * 3600, (h1 + 1) * 3600
+                local d1, d2 = byDay[utcDate(s1)] or {}, byDay[utcDate(s2)] or {}
+                chart[#chart + 1] = (tonumber(d1[utcHour(s1)]) or 0) + (tonumber(d2[utcHour(s2)]) or 0)
+                labels[#labels + 1] = utcHour(s1)
+            end
+        elseif range == "30d" then
+            for g = 14, 0, -1 do
+                local a = now - (g * 2 + 1) * 86400
+                local b = a + 86400
+                chart[#chart + 1] = (tonumber(daily[utcDate(a)]) or 0) + (tonumber(daily[utcDate(b)]) or 0)
+                labels[#labels + 1] = os.date("!%d", b)
+            end
+        else
+            for off = 6, 0, -1 do
+                local stamp = now - off * 86400
+                chart[#chart + 1] = tonumber(daily[utcDate(stamp)]) or 0
+                labels[#labels + 1] = os.date("!%a", stamp)
+            end
+        end
+
+        if not anyOk then
+            Live.updated, Live.online = "Firebase tidak tersedia", "OFFLINE"
+            Live.topExecutor, Live.topExecutorN = "-", "--"
+            return
+        end
+        Live.updated = "Updated " .. os.date("%H:%M")
+        Live.online = fmtNum(liveCount)
+        Live.topExecutor, Live.topExecutorN = topName, fmtNum(topN)
+        Live.chartValues, Live.chartLabels = chart, labels
+    end)
+    Live.busy = false
+    Live.lastFetch = os.clock()
+    Live.redraw()
+end
+
+function Live.requestRefresh()
+    if Live.busy or unloading then return end
+    task.spawn(refreshStats)
+end
+
+-- blok custom: grafik eksekusi
+local function buildChartBlock(row)
+    local panel = make("Frame", {
+        Position = UDim2.fromOffset(16, 10), Size = UDim2.new(1, -32, 1, -20),
+        BackgroundColor3 = C.Panel2, BackgroundTransparency = T.Field, BorderSizePixel = 0
+    }, row)
+    corner(panel, 10)
+    stroke(panel, GLASS_LINE, 1, 0.85)
+
+    Live.rangeBtns = {}
+    for i, key in ipairs({"24h", "7d", "30d"}) do
+        local b = make("TextButton", {
+            AutoButtonColor = false, BorderSizePixel = 0, Text = key,
+            Font = Enum.Font.GothamMedium, TextSize = 14,
+            Position = UDim2.new((i - 1) / 3, 6, 0, 8), Size = UDim2.new(1 / 3, -9, 0, 28),
+            BackgroundColor3 = C.Selected, BackgroundTransparency = 1, TextColor3 = C.Muted, ZIndex = 4
+        }, panel)
+        corner(b, 8)
+        Live.rangeBtns[key] = b
+        b.MouseButton1Click:Connect(function()
+            Live.range = key
+            Live.setRangeUI()
+            Live.lastFetch = 0
+            Live.requestRefresh()
+        end)
+    end
+    Live.setRangeUI()
+
+    label(panel, "Executions", 14, UDim2.fromOffset(14, 44), UDim2.new(0.5, -14, 0, 20), Enum.Font.GothamBold, C.Text)
+    Live.chartMeta = label(panel, "per day", 12, UDim2.new(0.5, 0, 0, 44), UDim2.new(0.5, -14, 0, 20), Enum.Font.Gotham, C.Muted, Enum.TextXAlignment.Right)
+
+    local plot = make("Frame", {Position = UDim2.fromOffset(14, 70), Size = UDim2.new(1, -28, 0, 90), BackgroundTransparency = 1, BorderSizePixel = 0}, panel)
+    for i = 0, 3 do
+        make("Frame", {
+            Position = UDim2.new(0, 0, i / 3, 0), Size = UDim2.new(1, 0, 0, 1),
+            BackgroundColor3 = GLASS_LINE, BackgroundTransparency = 0.92, BorderSizePixel = 0
+        }, plot)
+    end
+    Live.bars = make("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0}, plot)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 3),
+        HorizontalAlignment = Enum.HorizontalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder
+    }, Live.bars)
+    Live.axis = make("Frame", {Position = UDim2.fromOffset(14, 164), Size = UDim2.new(1, -28, 0, 16), BackgroundTransparency = 1, BorderSizePixel = 0}, panel)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 3),
+        HorizontalAlignment = Enum.HorizontalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder
+    }, Live.axis)
+    Live.chartSum = label(panel, "0 total", 12, UDim2.fromOffset(14, 184), UDim2.new(1, -28, 0, 18), Enum.Font.Gotham, C.Muted)
+
+    Live.drawChart()
+    if os.clock() - Live.lastFetch > 8 then Live.requestRefresh() end
+end
+
+local liveChartItem = item("Executions", "custom")
+liveChartItem.height = 232
+liveChartItem.build = buildChartBlock
+
+-- refresh otomatis tiap 25 detik selama blok live tampil di layar
+task.spawn(function()
+    task.wait(2)
+    while not unloading do
+        local chartShown = Live.bars and Live.bars.Parent
+        if chartShown then refreshStats() end
+        for _ = 1, 25 do
+            if unloading then return end
+            task.wait(1)
+        end
+    end
+end)
+
+local pages = {
+    ["Information"] = {
+        left = {
+            {title = "ABOUT", items = {
+                item("Script", "info", "Edge Hub"),
+                item("Version", "info", "v1.8.0"),
+                item("Interface", "info", "Custom UI"),
+                item("Tabs", "info", function() return #navItems end)
+            }},
+            {title = "PLAYER", items = {
+                item("Display Name", "info", function() return nameHidden and HIDDEN_TEXT or player.DisplayName end),
+                item("Username", "info", function() return nameHidden and ("@" .. HIDDEN_TEXT) or ("@" .. player.Name) end),
+                item("User ID", "info", function() return nameHidden and HIDDEN_TEXT or player.UserId end),
+                item("Account Age", "info", function() return player.AccountAge .. " days" end),
+                item("Membership", "info", function()
+                    return player.MembershipType == Enum.MembershipType.Premium and "Member" or "Free"
+                end)
+            }},
+            {title = "SESSION", items = {
+                item("Running", "info", function() return formatClock(os.clock() - executedAt) end),
+                item("FPS", "info", function() return liveFps end),
+                item("Ping", "info", function() return getPing() end)
+            }},
+            {title = "ENVIRONMENT", items = {
+                item("Executor", "info", getExecutorName()),
+                item("Device", "info", getDeviceName())
+            }},
+        },
+        right = {
+            {title = "LIVE STATS", items = {
+                item("Total Executions", "info", function() return Live.total end),
+                item("Live Players", "info", function() return Live.online end),
+                item("Top Executor", "info", function() return Live.topExecutor end),
+                item("Executor Sessions", "info", function() return Live.topExecutorN end),
+                item("Updated", "info", function() return Live.updated end),
+                liveChartItem
+            }},
+            {title = "SERVER", items = {
+                item("Game", "info", function() return gameName end),
+                item("Place ID", "info", function() return game.PlaceId end),
+                item("Players", "info", function() return #Players:GetPlayers() .. " / " .. Players.MaxPlayers end),
+                item("Job ID", "info", function()
+                    return game.JobId ~= "" and string.sub(game.JobId, 1, 8) or "Studio"
+                end),
+                item("Server Age", "info", function()
+                    local ok, age = pcall(function() return workspace.DistributedGameTime end)
+                    return ok and formatClock(age) or "-"
+                end)
+            }},
+            {title = "SERVER TOOLS", items = {
+                actionGroup("Copy", {
+                    {id = "copyPlace", label = "Place ID", icon = "copy"},
+                    {id = "copyJob", label = "Server ID", icon = "copy"},
+                    {id = "copyJoin", label = "Script", icon = "copy"}
+                }, 3),
+                joinInputItem,
+                actionGroup("Join", {
+                    {id = "joinServer", label = "Join", icon = "log-in"},
+                    {id = "rejoin", label = "Rejoin", icon = "refresh-cw"},
+                    {id = "serverHop", label = "Server Hop", icon = "shuffle"}
+                }, 3)
+            }},
+            {title = "STATUS", items = {
+                item("UI Status", "info", function() return main.Visible and "Ready" or "Hidden" end),
+                item("Active Config", "info", function() return selectedConfig end),
+                item("Auto Save", "info", function()
+                    return onOff(controlState["Config|PREFERENCES & TOOLS|Auto Save"] == true)
+                end)
+            }}
+        }
+    },
+    ["Survivor"] = {
+        left = {
+            {title = "COMBAT", items = {
+                item("Auto Parry", "toggle", false),
+                item("Auto Parry V2", "toggle", false),
+                item("Parry Range", "slider", 14, 5, 35),
+                item("Fake Parry", "toggle", false),
+                item("Anti Fake Hit", "toggle", false)
+            }},
+            {title = "OBJECTIVES", items = {
+                item("Skill Check", "toggle", false),
+                item("Skill Check Mode", "dropdown", "Great", nil, nil, {"Perfect", "Great", "Good"}),
+                item("Generator ESP", "toggle", false),
+                item("Exit Gate ESP", "toggle", false)
+            }}
+        },
+        right = {
+            {title = "MOVEMENT", items = {
+                item("Speed Boost", "slider", 1, 0, 5),
+                item("Fast Vault", "toggle", false),
+                item("Noclip Vaults & Pallets", "toggle", false),
+                item("Auto Flee Killer", "toggle", false),
+                item("Flee Distance", "slider", 35, 10, 60)
+            }},
+            {title = "ESCAPE", items = {
+                item("Instant Escape", "toggle", false),
+                item("Hook Timer", "toggle", false)
+            }}
+        }
+    },
+    ["Killer"] = {
+        left = {
+            {title = "ATTACK", items = {
+                item("Attack Range", "slider", 8, 4, 20),
+                item("Lunge Mode", "dropdown", "Normal", nil, nil, {"Normal", "Long", "Infinite"}),
+                item("Auto Attack", "toggle", false),
+                item("Hitbox Display", "toggle", false),
+                item("Attack Cooldown", "toggle", false)
+            }},
+            {title = "ABILITIES", items = {
+                item("Ability Cooldown", "toggle", false),
+                item("Double Tap", "toggle", false)
+            }}
+        },
+        right = {
+            {title = "TRACKING", items = {
+                item("Survivor ESP", "toggle", false),
+                item("Aura Radius", "slider", 60, 10, 120),
+                item("Show Distance", "toggle", false),
+                item("Show Health", "toggle", false)
+            }},
+            {title = "OBJECTS", items = {
+                item("Pallet ESP", "toggle", false),
+                item("Generator Progress", "toggle", false),
+                item("Auto Hook", "toggle", false)
+            }}
+        }
+    },
+    ["Visual"] = {
+        left = {
+            {title = "ESP", items = {
+                item("ESP Players", "toggle", false),
+                item("ESP Boxes", "toggle", false),
+                item("ESP Tracers", "dropdown", "Bottom", nil, nil, {"Bottom", "Center", "Top"}),
+                item("ESP Name", "toggle", false),
+                item("ESP Health", "toggle", false),
+                item("ESP Distance", "toggle", false),
+                item("Show Team", "toggle", false)
+            }},
+            {title = "INVISIBLE", items = {
+                item("Invisible", "toggle", false),
+                item("Invisible V2", "toggle", false),
+                item("Invisible Depth", "slider", 6, 3, 9),
+                item("Floating Button", "toggle", false)
+            }}
+        },
+        right = {
+            {title = "WORLD", items = {
+                item("Fullbright", "toggle", false),
+                item("Brightness", "slider", 1, 0, 5),
+                item("Clock Time", "slider", 14, 0, 24),
+                item("Field of View", "slider", 70, 30, 120),
+                item("No Fog", "toggle", false)
+            }},
+            {title = "OVERLAY", items = {
+                item("Crosshair", "toggle", false),
+                item("Crosshair Style", "dropdown", "Dot", nil, nil, {"Dot", "Cross", "Circle"}),
+                item("Name Tags", "toggle", false)
+            }}
+        }
+    },
+    ["Config"] = {
+        left = {
+            {title = "CONFIG MANAGER", items = {
+                tileGroup("Saved Configs", "configs", 2),
+                configNameItem,
+                actionGroup("Config Actions", {
+                    {id = "save", label = "Save", icon = "save"},
+                    {id = "load", label = "Load", icon = "folder-open"},
+                    {id = "delete", label = "Delete", icon = "trash-2", danger = true}
+                }, 3)
+            }}
+        },
+        right = {
+            {title = "SELECTED CONFIG", items = {
+                item("Name", "info", function() return selectedConfig end),
+                item("Storage", "info", function() return configHelpers.storage(selectedConfig) end),
+                item("Saved Configs", "info", function() return configHelpers.count() end)
+            }},
+            {title = "PREFERENCES & TOOLS", items = {
+                item("Auto Save", "toggle", false),
+                actionGroup("Tools", {
+                    {id = "reset", label = "Reset All", icon = "rotate-ccw"},
+                    {id = "unload", label = "Unload UI", icon = "power", danger = true}
+                }, 2)
+            }}
+        }
+    }
+}
+
+local HttpService = game:GetService("HttpService")
+local CONFIG_FOLDER = "AmbientPremiumUI/configs"
+local memoryConfigs = {}
+local autoSaveToken = 0
+local toastLabel
+
+local function notify(message)
+    if not gui or not gui.Parent then return end
+    if toastLabel then toastLabel:Destroy() end
+    toastLabel = make("TextLabel", {
+        Name = "StatusToast",
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -18, 0, 76),
+        Size = UDim2.fromOffset(290, 38),
+        BackgroundColor3 = Color3.fromRGB(28, 29, 33),
+        BorderSizePixel = 0,
+        Text = tostring(message),
+        TextColor3 = C.Text,
+        Font = Enum.Font.Gotham,
+        TextSize = 13,
+        ZIndex = 100,
+        TextWrapped = true
+    }, main)
+    corner(toastLabel, 9)
+    stroke(toastLabel, Color3.fromRGB(85, 87, 95), 1, 0)
+    task.delay(2.4, function()
+        if toastLabel and toastLabel.Parent then toastLabel:Destroy() end
+        toastLabel = nil
+    end)
+end
+
+local function safeConfigName(name)
+    name = tostring(name or ""):gsub("[^%w%-%_ ]", ""):gsub("%s+", "_")
+    name = name:sub(1, 32)
+    if name == "" then return nil end
+    return name
+end
+
+local function ensureConfigFolder()
+    if type(isfolder) ~= "function" then return false end
+    pcall(function()
+        if not isfolder("AmbientPremiumUI") and type(makefolder) == "function" then
+            makefolder("AmbientPremiumUI")
+        end
+        if not isfolder(CONFIG_FOLDER) and type(makefolder) == "function" then
+            makefolder(CONFIG_FOLDER)
+        end
+    end)
+    local ok, exists = pcall(function() return isfolder(CONFIG_FOLDER) end)
+    return ok and exists == true
+end
+
+local function configPath(name)
+    return CONFIG_FOLDER .. "/" .. name .. ".json"
+end
+
+local function listConfigNames()
+    local found = {}
+    local seen = {}
+    if type(listfiles) == "function" then
+        pcall(function()
+            if ensureConfigFolder() then
+                for _, filePath in ipairs(listfiles(CONFIG_FOLDER)) do
+                    local fileName = tostring(filePath):match("([^/\\]+)%.json$")
+                    if fileName and not seen[fileName] then
+                        seen[fileName] = true
+                        table.insert(found, fileName)
+                    end
+                end
+            end
+        end)
+    end
+    for name in pairs(memoryConfigs) do
+        if not seen[name] then
+            seen[name] = true
+            table.insert(found, name)
+        end
+    end
+    table.sort(found)
+    return found
+end
+
+configHelpers.storage = function(name)
+    if not name then return "-" end
+    if type(isfile) == "function" then
+        local ok, exists = pcall(function() return isfile(configPath(name)) end)
+        if ok and exists then return "File" end
+    end
+    if memoryConfigs[name] then return "Session" end
+    return "Not saved"
+end
+
+configHelpers.count = function()
+    return #listConfigNames()
+end
+
+tileSources.configs = function()
+    return listConfigNames()
+end
+
+local function setControl(key, value)
+    controlState[key] = value
+    if controlState["Config|PREFERENCES & TOOLS|Auto Save"] == true then
+        autoSaveToken += 1
+        local token = autoSaveToken
+        task.delay(0.9, function()
+            if token == autoSaveToken then
+                local name = safeConfigName(selectedConfig or configName)
+                if name then
+                    local snapshot = HttpService:JSONDecode(HttpService:JSONEncode(controlState))
+                    local data = {version = "1.5.0", controls = snapshot}
+                    memoryConfigs[name] = data
+                    if type(writefile) == "function" and ensureConfigFolder() then
+                        pcall(function() writefile(configPath(name), HttpService:JSONEncode(data)) end)
+                    end
+                end
+            end
+        end)
+    end
+end
+
+local function saveConfig(name)
+    name = safeConfigName(name or configName)
+    if not name then notify("Enter a valid config name") return false end
+    controlState["Config|CONFIG MANAGER|Config Name"] = name
+    local snapshot = HttpService:JSONDecode(HttpService:JSONEncode(controlState))
+    local data = {version = "1.5.0", controls = snapshot}
+    memoryConfigs[name] = data
+    configName = name
+    if type(writefile) == "function" and ensureConfigFolder() then
+        local ok, err = pcall(function()
+            writefile(configPath(name), HttpService:JSONEncode(data))
+        end)
+        if not ok then notify("Failed to save config: " .. tostring(err)) return false end
+        return true
+    end
+    return false
+end
+
+local function loadConfig(name)
+    name = safeConfigName(name or selectedConfig)
+    if not name then notify("Select a config first") return false end
+    local data = memoryConfigs[name]
+    if type(readfile) == "function" then
+        pcall(function()
+            if ensureConfigFolder() then
+                if type(isfile) ~= "function" or isfile(configPath(name)) then
+                    data = HttpService:JSONDecode(readfile(configPath(name)))
+                end
+            end
+        end)
+    end
+    if type(data) ~= "table" or type(data.controls) ~= "table" then
+        notify("Config not found: " .. name)
+        return false
+    end
+    controlState = HttpService:JSONDecode(HttpService:JSONEncode(data.controls))
+    selectedConfig, configName = name, name
+    controlState["Config|CONFIG MANAGER|Config Name"] = name
+    if updateFileLabel then updateFileLabel() end
+    renderPage()
+    return true
+end
+
+local function deleteConfig(name)
+    name = safeConfigName(name or selectedConfig)
+    if not name then return end
+    memoryConfigs[name] = nil
+    if type(delfile) == "function" then
+        pcall(function()
+            if type(isfile) == "function" and isfile(configPath(name)) then delfile(configPath(name)) end
+        end)
+    end
+    if selectedConfig == name then
+        selectedConfig = nil
+    end
+    if updateFileLabel then updateFileLabel() end
+    controlState["Config|CONFIG MANAGER|Config Name"] = configName
+    renderPage()
+end
+
+local function resetAllFeatures()
+    local wasAutoSave = controlState["Config|PREFERENCES & TOOLS|Auto Save"] == true
+    controlState = {}
+    controlState["Config|PREFERENCES & TOOLS|Auto Save"] = wasAutoSave
+    renderPage()
+    if wasAutoSave then saveConfig(selectedConfig) end
+end
+
+local function closePopup()
+    if activePopup then
+        activePopup:Destroy()
+        activePopup = nil
+    end
+end
+
+-- Position relative to the main window (follows UI scale so sizes and text match the panel)
+local function toMainSpace(absPosition)
+    return (absPosition - main.AbsolutePosition) / scale.Scale
+end
+
+local function showDropdown(anchor, options, onSelect, current, title)
+    closePopup()
+    if not anchor or not anchor.Parent then return end
+    local mainSize = main.AbsoluteSize / scale.Scale
+    local anchorPos = toMainSpace(anchor.AbsolutePosition)
+    local anchorSize = anchor.AbsoluteSize / scale.Scale
+    local count = #options
+    local columns = count >= 4 and 2 or 1
+    local gap, tileHeight = 8, 44
+    local rows = math.ceil(count / columns)
+    local visibleRows = math.min(rows, 5)
+    local listHeight = visibleRows * tileHeight + (visibleRows - 1) * gap
+    local width = columns == 2 and 300 or 240
+    local fullHeight = 54 + listHeight + 14
+    local x = math.clamp(anchorPos.X + anchorSize.X - width + 12, 10, math.max(10, mainSize.X - width - 10))
+    local below = anchorPos.Y + anchorSize.Y + 6
+    local openUp = false
+    if below + fullHeight > mainSize.Y - 10 then
+        if anchorPos.Y - fullHeight - 6 >= 10 then
+            openUp = true
+        else
+            fullHeight = math.max(150, mainSize.Y - below - 10)
+            listHeight = fullHeight - 68
+        end
+    end
+    local scrollable = listHeight < rows * tileHeight + (rows - 1) * gap
+
+    local holder = make("Frame", {
+        Name = "DropdownHolder",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = 178
+    }, main)
+    local backdrop = make("TextButton", {
+        Name = "Backdrop",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 178
+    }, holder)
+    backdrop.MouseButton1Click:Connect(closePopup)
+
+    local popup = make("Frame", {
+        Name = "DropdownPopup",
+        AnchorPoint = Vector2.new(0, openUp and 1 or 0),
+        Position = UDim2.fromOffset(x, openUp and (anchorPos.Y - 6) or below),
+        Size = UDim2.fromOffset(width, 0),
+        BackgroundColor3 = Color3.fromRGB(22, 22, 26),
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 180
+    }, holder)
+    corner(popup, 14)
+    stroke(popup, GLASS_LINE, 1.1, 0.75)
+    activePopup = holder
+    TweenService:Create(popup, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Size = UDim2.fromOffset(width, fullHeight)
+    }):Play()
+
+    label(popup, string.upper(tostring(title or "Select option")), 12, UDim2.fromOffset(18, 0), UDim2.new(1, -36, 0, 44), Enum.Font.GothamBold, C.Muted)
+    make("Frame", {
+        Position = UDim2.new(0, 14, 0, 44),
+        Size = UDim2.new(1, -28, 0, 1),
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+        BackgroundTransparency = 0.88,
+        BorderSizePixel = 0,
+        ZIndex = 181
+    }, popup)
+
+    local scroll = make("ScrollingFrame", {
+        Name = "Options",
+        Position = UDim2.fromOffset(12, 54),
+        Size = UDim2.new(1, -24, 0, listHeight),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = scrollable and 3 or 0,
+        ScrollBarImageColor3 = C.Muted,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ZIndex = 181
+    }, popup)
+    local reserve = scrollable and 6 or 0
+    make("UIGridLayout", {
+        CellPadding = UDim2.fromOffset(gap, gap),
+        CellSize = UDim2.new(1 / columns, -(gap * (columns - 1) / columns) - 1 - reserve / columns, 0, tileHeight),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    }, scroll)
+
+    local BASE, HOVER, ACTIVE = Color3.fromRGB(40, 40, 46), Color3.fromRGB(54, 54, 61), Color3.fromRGB(70, 70, 78)
+    local selectedValue = current
+    local tiles = {}
+
+    local function isSelected(option)
+        return selectedValue ~= nil and tostring(option) == tostring(selectedValue)
+    end
+    local function styleTile(tile, hovered)
+        local selected = isSelected(tile.option)
+        tile.button.BackgroundColor3 = selected and ACTIVE or (hovered and HOVER or BASE)
+        tile.button.TextColor3 = selected and C.White or C.Text
+        tile.outline.Transparency = selected and 0.3 or 0.88
+        tile.check.Visible = selected
+    end
+
+    for index, option in ipairs(options) do
+        local button = make("TextButton", {
+            Name = "Option_" .. tostring(option),
+            BackgroundColor3 = BASE,
+            BorderSizePixel = 0,
+            Text = tostring(option),
+            Font = Enum.Font.Gotham,
+            TextSize = 15,
+            TextColor3 = C.Text,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            AutoButtonColor = false,
+            LayoutOrder = index,
+            ZIndex = 182
+        }, scroll)
+        corner(button, 10)
+        local outline = stroke(button, GLASS_LINE, 1, 0.88)
+        make("UIPadding", {
+            PaddingLeft = UDim.new(0, 16),
+            PaddingRight = UDim.new(0, 40)
+        }, button)
+        local check = lucideIcon(button, "check", 16, UDim2.new(1, 30, 0.5, 0), C.White, Vector2.new(1, 0.5))
+        local tile = {button = button, outline = outline, check = check, option = option}
+        table.insert(tiles, tile)
+        styleTile(tile, false)
+        button.MouseEnter:Connect(function() styleTile(tile, true) end)
+        button.MouseLeave:Connect(function() styleTile(tile, false) end)
+        button.MouseButton1Click:Connect(function()
+            selectedValue = option
+            onSelect(option)
+            for _, other in ipairs(tiles) do
+                styleTile(other, false)
+            end
+        end)
+    end
+end
+
+local function unloadUI()
+    if unloading then return end
+    unloading = true
+    if controlState["Config|PREFERENCES & TOOLS|Auto Save"] == true then
+        saveConfig(selectedConfig)
+    end
+    closePopup()
+    for _, connection in ipairs(globalConnections) do
+        pcall(function() connection:Disconnect() end)
+    end
+    if runtimeEnvironment.EdgeHubRuntime and runtimeEnvironment.EdgeHubRuntime.Gui == gui then
+        runtimeEnvironment.EdgeHubRuntime = nil
+    end
+    if gui and gui.Parent then gui:Destroy() end
+end
+
+actionHandlers.save = function()
+    saveConfig(configName)
+    renderPage()
+end
+actionHandlers.load = function()
+    loadConfig(selectedConfig)
+end
+actionHandlers.delete = function()
+    deleteConfig(selectedConfig)
+end
+actionHandlers.refresh = function()
+    renderPage()
+end
+actionHandlers.reset = function()
+    resetAllFeatures()
+end
+actionHandlers.unload = function()
+    unloadUI()
+end
+
+local function copyText(text, labelText)
+    if type(setclipboard) ~= "function" then
+        notify("Clipboard not supported")
+        return
+    end
+    local ok = pcall(setclipboard, tostring(text))
+    notify(ok and (labelText .. " copied") or "Copy failed")
+end
+actionHandlers.copyPlace = function() copyText(game.PlaceId, "Place ID") end
+actionHandlers.copyJob = function()
+    if game.JobId == "" then notify("No server ID (Studio)") return end
+    copyText(game.JobId, "Server ID")
+end
+actionHandlers.copyJoin = function()
+    copyText(string.format('game:GetService("TeleportService"):TeleportToPlaceInstance(%d, "%s", game.Players.LocalPlayer)', game.PlaceId, game.JobId), "Join script")
+end
+
+local function teleportToServer(jobId)
+    local ok, err = pcall(function()
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, player)
+    end)
+    notify(ok and "Teleporting..." or ("Failed: " .. tostring(err)))
+end
+actionHandlers.joinServer = function()
+    local id = tostring(joinServerId or ""):match("(%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x)")
+    if not id then notify("Invalid server ID") return end
+    if id == game.JobId then notify("Already in this server") return end
+    teleportToServer(id)
+end
+actionHandlers.rejoin = function()
+    notify("Rejoining...")
+    local ok, err = pcall(function()
+        if #Players:GetPlayers() <= 1 then
+            player:Kick("\nRejoining...")
+            task.wait()
+            TeleportService:Teleport(game.PlaceId, player)
+        else
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
+        end
+    end)
+    if not ok then notify("Failed: " .. tostring(err)) end
+end
+actionHandlers.serverHop = function()
+    notify("Searching server...")
+    task.spawn(function()
+        local ok, result = pcall(function()
+            local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100", game.PlaceId)
+            return HttpService:JSONDecode(game:HttpGet(url))
+        end)
+        if not ok or type(result) ~= "table" or type(result.data) ~= "table" then
+            notify("Server list unavailable")
+            return
+        end
+        local pool = {}
+        for _, s in ipairs(result.data) do
+            if s.id ~= game.JobId and tonumber(s.playing) and tonumber(s.maxPlayers) and s.playing < s.maxPlayers then
+                pool[#pool + 1] = s.id
+            end
+        end
+        if #pool == 0 then
+            notify("No other server found")
+            return
+        end
+        teleportToServer(pool[math.random(1, #pool)])
+    end)
+end
+
+local function makeToggle(parent, x, value, onChanged)
+    local button = make("TextButton", {
+        Position = UDim2.new(1, -21, 0.5, 0),
+        AnchorPoint = Vector2.new(1, 0.5),
+        Size = UDim2.fromOffset(58, 30),
+        BackgroundColor3 = value and Color3.fromRGB(210, 212, 218) or Color3.fromRGB(51, 53, 59),
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 4
+    }, parent)
+    corner(button, 18)
+    stroke(button, value and Color3.fromRGB(235, 237, 241) or Color3.fromRGB(105, 107, 114), 1, 0)
+
+    local knob = make("Frame", {
+        Position = value and UDim2.new(1, -27, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
+        AnchorPoint = Vector2.new(0, 0.5),
+        Size = UDim2.fromOffset(24, 24),
+        BackgroundColor3 = value and Color3.fromRGB(43, 44, 49) or Color3.fromRGB(226, 228, 233),
+        BorderSizePixel = 0,
+        ZIndex = 5
+    }, button)
+    corner(knob, 14)
+
+    button.MouseButton1Click:Connect(function()
+        value = not value
+        button.BackgroundColor3 = value and Color3.fromRGB(210, 212, 218) or Color3.fromRGB(51, 53, 59)
+        local outline = button:FindFirstChildOfClass("UIStroke")
+        if outline then
+            outline.Color = value and Color3.fromRGB(235, 237, 241) or Color3.fromRGB(105, 107, 114)
+        end
+        knob.BackgroundColor3 = value and Color3.fromRGB(43, 44, 49) or Color3.fromRGB(226, 228, 233)
+        local goal = value and UDim2.new(1, -27, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+        TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position = goal}):Play()
+        onChanged(value)
+    end)
+end
+
+local activeSliderDrag = nil
+
+local function findScrollingAncestor(object)
+    local ancestor = object.Parent
+    while ancestor do
+        if ancestor:IsA("ScrollingFrame") then
+            return ancestor
+        end
+        ancestor = ancestor.Parent
+    end
+    return nil
+end
+
+local function finishSliderDrag(input)
+    local drag = activeSliderDrag
+    if not drag then
+        return
+    end
+
+    local ended = false
+    if drag.inputType == Enum.UserInputType.MouseButton1 then
+        ended = input.UserInputType == Enum.UserInputType.MouseButton1
+    elseif drag.inputType == Enum.UserInputType.Touch then
+        ended = input.UserInputType == Enum.UserInputType.Touch and input == drag.inputObject
+    end
+
+    if not ended then
+        return
+    end
+
+    if drag.scrollFrame and drag.scrollFrame.Parent then
+        drag.scrollFrame.ScrollingEnabled = drag.previousScrollingEnabled
+    end
+    activeSliderDrag = nil
+end
+
+trackConnection(UserInputService.InputChanged:Connect(function(input)
+    local drag = activeSliderDrag
+    if not drag then
+        return
+    end
+
+    local isMouseMove = drag.inputType == Enum.UserInputType.MouseButton1
+        and input.UserInputType == Enum.UserInputType.MouseMovement
+    local isTouchMove = drag.inputType == Enum.UserInputType.Touch
+        and input.UserInputType == Enum.UserInputType.Touch
+        and input == drag.inputObject
+
+    if isMouseMove or isTouchMove then
+        drag.update(input.Position.X)
+    end
+end))
+
+trackConnection(UserInputService.InputEnded:Connect(function(input)
+    finishSliderDrag(input)
+end))
+
+local function makeSlider(parent, x, width, current, minimum, maximum, onChanged)
+    local range = maximum - minimum
+    local function normalizedValue(value)
+        if range == 0 then
+            return 0
+        end
+        return math.clamp((value - minimum) / range, 0, 1)
+    end
+
+    local initialRatio = normalizedValue(current)
+    local track = make("Frame", {
+        Position = UDim2.new(1, -(21 + 36 + 12 + width), 0.5, 0),
+        AnchorPoint = Vector2.new(0, 0.5),
+        Size = UDim2.fromOffset(width, 7),
+        BackgroundColor3 = C.Track,
+        BorderSizePixel = 0,
+        ZIndex = 3
+    }, parent)
+    corner(track, 4)
+
+    local fill = make("Frame", {
+        Size = UDim2.new(initialRatio, 0, 1, 0),
+        BackgroundColor3 = Color3.fromRGB(205, 207, 212),
+        BorderSizePixel = 0,
+        ZIndex = 4
+    }, track)
+    corner(fill, 4)
+
+    local knob = make("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(initialRatio, 0, 0.5, 0),
+        Size = UDim2.fromOffset(20, 20),
+        BackgroundColor3 = C.White,
+        BorderSizePixel = 0,
+        ZIndex = 5
+    }, track)
+    corner(knob, 10)
+
+    local hit = make("TextButton", {
+        Name = "SliderInput",
+        Position = UDim2.fromOffset(-10, -19),
+        Size = UDim2.new(1, 20, 0, 45),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        Active = true,
+        Selectable = false,
+        ZIndex = 7
+    }, track)
+
+    local valueLabel = label(parent, tostring(current), 15, UDim2.new(1, -(21 + 36), 0.5, 0), UDim2.fromOffset(36, 26), Enum.Font.Gotham, C.Text, Enum.TextXAlignment.Center)
+    valueLabel.AnchorPoint = Vector2.new(0, 0.5)
+
+    local function updateFromX(screenX)
+        if not track.Parent then
+            return
+        end
+        local trackWidth = math.max(1, track.AbsoluteSize.X)
+        local ratio = math.clamp((screenX - track.AbsolutePosition.X) / trackWidth, 0, 1)
+        local value = minimum + range * ratio
+        value = math.floor(value + 0.5)
+        local normalized = normalizedValue(value)
+        fill.Size = UDim2.new(normalized, 0, 1, 0)
+        knob.Position = UDim2.new(normalized, 0, 0.5, 0)
+        valueLabel.Text = tostring(value)
+        onChanged(value)
+    end
+
+    hit.InputBegan:Connect(function(input)
+        local inputType = input.UserInputType
+        if inputType ~= Enum.UserInputType.MouseButton1 and inputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        if activeSliderDrag then
+            return
+        end
+
+        local scrollFrame = findScrollingAncestor(hit)
+        activeSliderDrag = {
+            inputType = inputType,
+            inputObject = inputType == Enum.UserInputType.Touch and input or nil,
+            scrollFrame = scrollFrame,
+            previousScrollingEnabled = scrollFrame and scrollFrame.ScrollingEnabled,
+            update = updateFromX
+        }
+
+        if scrollFrame then
+            scrollFrame.ScrollingEnabled = false
+        end
+        updateFromX(input.Position.X)
+    end)
+end
+
+local HEAD_HEIGHT = 43
+local ROW_HEIGHT = 49
+local TILE_GAP = 8
+local ACTION_TILE_HEIGHT = 46
+local CONFIG_TILE_HEIGHT = 64
+local BLOCK_PADDING = 20
+
+local labelReserve = {toggle = 92, slider = 206, input = 140, dropdown = 160, button = 70, info = 190}
+
+local function resolveValue(value)
+    if type(value) == "function" then
+        local ok, result = pcall(value)
+        if ok and result ~= nil then return tostring(result) end
+        return "-"
+    end
+    return value
+end
+
+local function entryHeight(control, names)
+    if control.type == "custom" then
+        return control.height
+    elseif control.type == "actions" then
+        local rows = math.ceil(#control.actions / control.columns)
+        return rows * ACTION_TILE_HEIGHT + (rows - 1) * TILE_GAP + BLOCK_PADDING
+    elseif control.type == "tiles" then
+        if #names == 0 then return 78 end
+        local rows = math.ceil(#names / control.columns)
+        return rows * CONFIG_TILE_HEIGHT + (rows - 1) * TILE_GAP + BLOCK_PADDING
+    end
+    return ROW_HEIGHT
+end
+
+local function buildGrid(row, columns, tileHeight)
+    local grid = make("Frame", {
+        Name = "Grid",
+        Position = UDim2.fromOffset(16, BLOCK_PADDING / 2),
+        Size = UDim2.new(1, -32, 1, -BLOCK_PADDING),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0
+    }, row)
+    make("UIGridLayout", {
+        CellPadding = UDim2.fromOffset(TILE_GAP, TILE_GAP),
+        CellSize = UDim2.new(1 / columns, -(TILE_GAP * (columns - 1) / columns) - 1, 0, tileHeight),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    }, grid)
+    return grid
+end
+
+local function buildActionTile(grid, action, index)
+    local danger = action.danger == true
+    local baseColor = danger and Color3.fromRGB(39, 32, 34) or C.Panel2
+    local hoverColor = danger and Color3.fromRGB(54, 41, 44) or C.Selected
+    local textColor = danger and Color3.fromRGB(228, 192, 197) or C.Text
+    local tile = make("TextButton", {
+        Name = "Action_" .. action.id,
+        BackgroundColor3 = baseColor,
+        BackgroundTransparency = T.Field,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = index,
+        ZIndex = 4
+    }, grid)
+    corner(tile, 10)
+    stroke(tile, danger and Color3.fromRGB(150, 100, 106) or GLASS_LINE, 1, danger and 0.5 or 0.82)
+    local holder = make("Frame", {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 5
+    }, tile)
+    make("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        Padding = UDim.new(0, 9),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    }, holder)
+    local icon = lucideIcon(holder, action.icon, 18, nil, textColor)
+    icon.LayoutOrder = 1
+    make("TextLabel", {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        AutomaticSize = Enum.AutomaticSize.X,
+        Size = UDim2.fromOffset(0, 24),
+        Text = action.label,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 15,
+        TextColor3 = textColor,
+        LayoutOrder = 2,
+        ZIndex = 6
+    }, holder)
+    tile.MouseEnter:Connect(function() tile.BackgroundColor3 = hoverColor end)
+    tile.MouseLeave:Connect(function() tile.BackgroundColor3 = baseColor end)
+    tile.MouseButton1Click:Connect(function()
+        local handler = actionHandlers[action.id]
+        if handler then
+            handler()
+        else
+        end
+    end)
+end
+
+local function buildConfigTile(grid, name, index)
+    local isSelected = name == selectedConfig
+    local tile = make("TextButton", {
+        Name = "Config_" .. name,
+        BackgroundColor3 = isSelected and C.Selected or C.Panel2,
+        BackgroundTransparency = isSelected and T.Select or T.Field,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = index,
+        ZIndex = 4
+    }, grid)
+    corner(tile, 10)
+    stroke(tile, GLASS_LINE, isSelected and 1.4 or 1, isSelected and 0.35 or 0.82)
+    lucideIcon(tile, "file-text", 16, UDim2.fromOffset(12, 11), isSelected and C.White or C.Muted)
+    label(tile, configHelpers.storage(name), 10, UDim2.fromOffset(34, 9), UDim2.new(1, -64, 0, 20), Enum.Font.Gotham, C.Muted)
+    label(tile, name, 14, UDim2.fromOffset(12, 33), UDim2.new(1, -24, 0, 22), Enum.Font.GothamBold, isSelected and C.White or C.Text)
+    if isSelected then
+        lucideIcon(tile, "check", 16, UDim2.new(1, -20, 0, 19), C.White, Vector2.new(0.5, 0.5))
+    end
+    tile.MouseEnter:Connect(function()
+        if not isSelected then tile.BackgroundColor3 = C.Selected end
+    end)
+    tile.MouseLeave:Connect(function()
+        if not isSelected then tile.BackgroundColor3 = C.Panel2 end
+    end)
+    tile.MouseButton1Click:Connect(function()
+        selectedConfig, configName = name, name
+        controlState["Config|CONFIG MANAGER|Config Name"] = name
+        if updateFileLabel then updateFileLabel() end
+        renderPage()
+    end)
+end
+
+local function buildSection(column, sectionData, sectionIndex, columnName)
+    local sectionMatches = string.find(string.lower(sectionData.title), searchQuery, 1, true) ~= nil
+    local matchingItems = {}
+    for _, control in ipairs(sectionData.items) do
+        if searchQuery == "" or sectionMatches or string.find(string.lower(control.label), searchQuery, 1, true) then
+            table.insert(matchingItems, control)
+        end
+    end
+    if #matchingItems == 0 then
+        return
+    end
+
+    local tileNames = {}
+    local heights = {}
+    local totalHeight = 0
+    for index, control in ipairs(matchingItems) do
+        local names = {}
+        if control.type == "tiles" then
+            local source = tileSources[control.source]
+            if source then
+                local ok, result = pcall(source)
+                if ok and type(result) == "table" then names = result end
+            end
+            tileNames[index] = names
+        end
+        heights[index] = entryHeight(control, names)
+        totalHeight += heights[index]
+    end
+
+    local card = make("Frame", {
+        Name = sectionData.title:gsub("%W", "") .. "Card",
+        Size = UDim2.new(1, -8, 0, HEAD_HEIGHT + totalHeight),
+        BackgroundColor3 = C.Panel,
+        BackgroundTransparency = T.Card,
+        BorderSizePixel = 0,
+        LayoutOrder = sectionIndex
+    }, column)
+    corner(card, 15)
+    stroke(card, GLASS_LINE, 1.1, 0.86)
+    label(card, sectionData.title, 15, UDim2.fromOffset(22, 0), UDim2.new(1, -38, 0, HEAD_HEIGHT), Enum.Font.GothamBold, C.Muted)
+
+    local y = HEAD_HEIGHT
+    for index, control in ipairs(matchingItems) do
+        local row = make("Frame", {
+            Name = control.label:gsub("%W", "") .. "Row",
+            Position = UDim2.fromOffset(0, y),
+            Size = UDim2.new(1, 0, 0, heights[index]),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0
+        }, card)
+        y += heights[index]
+
+        if control.type == "actions" then
+            local grid = buildGrid(row, control.columns, ACTION_TILE_HEIGHT)
+            for actionIndex, action in ipairs(control.actions) do
+                buildActionTile(grid, action, actionIndex)
+            end
+        elseif control.type == "custom" then
+            local okBuild, buildErr = pcall(control.build, row)
+            if not okBuild then warn("[Ambient] custom block error: " .. tostring(buildErr)) end
+        elseif control.type == "tiles" then
+            local names = tileNames[index]
+            if #names == 0 then
+                local empty = make("Frame", {
+                    Position = UDim2.fromOffset(16, BLOCK_PADDING / 2),
+                    Size = UDim2.new(1, -32, 1, -BLOCK_PADDING),
+                    BackgroundColor3 = C.Panel2,
+                    BackgroundTransparency = T.Field,
+                    BorderSizePixel = 0
+                }, row)
+                corner(empty, 10)
+                stroke(empty, GLASS_LINE, 1, 0.85)
+                local hint = label(empty, "No saved configs yet. Press Save to create one.", 13, UDim2.new(), UDim2.fromScale(1, 1), Enum.Font.Gotham, C.Dim, Enum.TextXAlignment.Center)
+                hint.TextWrapped = true
+            else
+                local grid = buildGrid(row, control.columns, CONFIG_TILE_HEIGHT)
+                for nameIndex, name in ipairs(names) do
+                    buildConfigTile(grid, name, nameIndex)
+                end
+            end
+        else
+            if index < #matchingItems then
+                make("Frame", {
+                    Position = UDim2.new(0, 20, 1, -1),
+                    Size = UDim2.new(1, -40, 0, 1),
+                    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+                    BackgroundTransparency = 0.9,
+                    BorderSizePixel = 0
+                }, row)
+            end
+            local reserve = labelReserve[control.type] or 100
+            if control.type == "input" and control.wide then reserve = 200 end
+            label(row, control.label, 16, UDim2.fromOffset(22, 0), UDim2.new(1, -(22 + reserve), 1, 0), Enum.Font.Gotham, C.Text)
+
+            local key = activeTab .. "|" .. sectionData.title .. "|" .. control.label
+            if controlState[key] == nil and control.type ~= "info" and not control.transient then
+                controlState[key] = control.value
+            end
+            local value = controlState[key]
+            if control.transient and control.get then value = control.get() end
+
+            if control.type == "toggle" then
+                makeToggle(row, 0, value == true, function(newValue)
+                    setControl(key, newValue)
+                end)
+            elseif control.type == "slider" then
+                local minValue = control.min or 0
+                local maxValue = control.max or 100
+                makeSlider(row, 0, 125, tonumber(value) or minValue, minValue, maxValue, function(newValue)
+                    setControl(key, newValue)
+                end)
+            elseif control.type == "info" then
+                local infoLabel = label(row, tostring(resolveValue(control.value)), 15, UDim2.new(1, -22, 0.5, 0), UDim2.fromOffset(190, 26), Enum.Font.Gotham, C.White, Enum.TextXAlignment.Right)
+                infoLabel.AnchorPoint = Vector2.new(1, 0.5)
+                infoLabel.TextTruncate = Enum.TextTruncate.AtEnd
+                liveLabels[#liveLabels + 1] = {label = infoLabel, control = control}
+            elseif control.type == "input" then
+                local inputBox = make("TextBox", {
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -17, 0.5, 0),
+                    Size = UDim2.fromOffset(control.wide and 176 or 104, 35),
+                    BackgroundColor3 = C.Panel2,
+                    BackgroundTransparency = T.Field,
+                    BorderSizePixel = 0,
+                    Text = tostring(value or ""),
+                    PlaceholderText = control.placeholder or "Value",
+                    TextColor3 = C.Text,
+                    PlaceholderColor3 = C.Dim,
+                    Font = Enum.Font.Gotham,
+                    TextSize = 15,
+                    TextXAlignment = Enum.TextXAlignment.Center,
+                    ClearTextOnFocus = false,
+                    ZIndex = 4
+                }, row)
+                corner(inputBox, 8)
+                stroke(inputBox, GLASS_LINE, 1, 0.85)
+                inputBox.FocusLost:Connect(function()
+                    if control.transient and control.set then
+                        control.set(inputBox.Text)
+                    else
+                        setControl(key, inputBox.Text)
+                    end
+                    if control.label == "Config Name" then
+                        configName = inputBox.Text
+                        if updateFileLabel then updateFileLabel() end
+                    end
+                end)
+            elseif control.type == "dropdown" then
+                local dropdownButton = make("TextButton", {
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -14, 0.5, 0),
+                    Size = UDim2.fromOffset(126, 38),
+                    BackgroundTransparency = 1,
+                    BorderSizePixel = 0,
+                    Text = "",
+                    AutoButtonColor = false,
+                    ZIndex = 4
+                }, row)
+                label(dropdownButton, tostring(value or "Select"), 15, UDim2.fromOffset(0, 0), UDim2.new(1, -27, 1, 0), Enum.Font.Gotham, C.Text, Enum.TextXAlignment.Right)
+                lucideIcon(dropdownButton, "chevron-down", 16, UDim2.new(1, -18, 0.5, 0), C.Muted, Vector2.new(0.5, 0.5))
+                dropdownButton.MouseButton1Click:Connect(function()
+                    showDropdown(dropdownButton, control.options or {"Select"}, function(selected)
+                        setControl(key, selected)
+                        local valueLabel = dropdownButton:FindFirstChildWhichIsA("TextLabel")
+                        if valueLabel then valueLabel.Text = selected end
+                    end, controlState[key], control.label)
+                end)
+            elseif control.type == "button" then
+                local actionButton = make("TextButton", {
+                    AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -15, 0.5, 0),
+                    Size = UDim2.fromOffset(35, 38),
+                    BackgroundTransparency = 1,
+                    BorderSizePixel = 0,
+                    Text = "",
+                    AutoButtonColor = false,
+                    ZIndex = 4
+                }, row)
+                lucideIcon(actionButton, "chevron-right", 18, UDim2.new(0.5, 0, 0.5, 0), C.Text, Vector2.new(0.5, 0.5))
+                actionButton.MouseButton1Click:Connect(function()
+                end)
+            end
+        end
+    end
+end
+
+local function hasContent(column)
+    for _, child in ipairs(column:GetChildren()) do
+        if child:IsA("Frame") then return true end
+    end
+    return false
+end
+
+renderPage = function()
+    closePopup()
+    table.clear(liveLabels)
+    for _, column in ipairs({leftScroll, rightScroll}) do
+        for _, child in ipairs(column:GetChildren()) do
+            if not child:IsA("UIListLayout") and not child:IsA("UIPadding") then
+                child:Destroy()
+            end
+        end
+        column.CanvasPosition = Vector2.new(0, 0)
+    end
+    local page = pages[activeTab]
+    if not page then
+        return
+    end
+    for index, sectionData in ipairs(page.left or {}) do
+        buildSection(leftScroll, sectionData, index, "Left")
+    end
+    for index, sectionData in ipairs(page.right or {}) do
+        buildSection(rightScroll, sectionData, index, "Right")
+    end
+    if not hasContent(leftScroll) then
+        label(leftScroll, "No results found", 15, UDim2.fromOffset(12, 18), UDim2.new(1, -24, 0, 30), Enum.Font.Gotham, C.Muted)
+    end
+    if not hasContent(rightScroll) then
+        label(rightScroll, "No results found", 15, UDim2.fromOffset(12, 18), UDim2.new(1, -24, 0, 30), Enum.Font.Gotham, C.Muted)
+    end
+end
+
+local suggestionsFrame
+local function closeSuggestions()
+    if suggestionsFrame then
+        suggestionsFrame:Destroy()
+        suggestionsFrame = nil
+    end
+end
+
+local function updateSuggestions()
+    closeSuggestions()
+    if searchQuery == "" or not searchField.Visible then return end
+
+    local matches = {}
+    for _, navItem in ipairs(navItems) do
+        local tabName = navItem[1]
+        if string.find(string.lower(tabName), searchQuery, 1, true) then
+            table.insert(matches, {tab = tabName, label = tabName, section = "TAB", isTab = true})
+        end
+    end
+    for tabName, page in pairs(pages) do
+        for _, side in ipairs({page.left or {}, page.right or {}}) do
+            for _, section in ipairs(side) do
+                for _, control in ipairs(section.items) do
+                    if string.find(string.lower(control.label), searchQuery, 1, true) then
+                        table.insert(matches, {tab = tabName, label = control.label, section = section.title})
+                    end
+                end
+            end
+        end
+    end
+    if #matches == 0 then return end
+
+    -- Search results always appear BELOW the search field (inside the window, scaled) and never cover it
+    local mainSize = main.AbsoluteSize / scale.Scale
+    local fieldPos = toMainSpace(searchField.AbsolutePosition)
+    local fieldSize = searchField.AbsoluteSize / scale.Scale
+    local ROW = 52
+    local width = math.max(fieldSize.X, 340)
+    local x = math.clamp(fieldPos.X + fieldSize.X - width, 10, math.max(10, mainSize.X - width - 10))
+    local y = fieldPos.Y + fieldSize.Y + 10
+    local visibleCount = math.min(#matches, 6)
+    local height = 42 + visibleCount * ROW + 8
+    height = math.max(64, math.min(height, mainSize.Y - y - 12))
+
+    suggestionsFrame = make("Frame", {
+        Name = "SearchSuggestions",
+        Position = UDim2.fromOffset(x, y),
+        Size = UDim2.fromOffset(width, height),
+        BackgroundColor3 = Color3.fromRGB(20, 20, 23),
+        BackgroundTransparency = T.Popup,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 175
+    }, main)
+    corner(suggestionsFrame, 14)
+    stroke(suggestionsFrame, GLASS_LINE, 1.1, 0.8)
+    label(suggestionsFrame, "SEARCH RESULTS", 12, UDim2.fromOffset(18, 0), UDim2.new(1, -36, 0, 38), Enum.Font.GothamBold, C.Muted)
+    make("Frame", {
+        Position = UDim2.new(0, 14, 0, 38),
+        Size = UDim2.new(1, -28, 0, 1),
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+        BackgroundTransparency = 0.9,
+        BorderSizePixel = 0,
+        ZIndex = 176
+    }, suggestionsFrame)
+
+    local results = make("ScrollingFrame", {
+        Name = "Results",
+        Position = UDim2.fromOffset(6, 42),
+        Size = UDim2.new(1, -12, 0, math.max(32, height - 50)),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = #matches > visibleCount and 3 or 0,
+        ScrollBarImageColor3 = C.Muted,
+        CanvasSize = UDim2.fromOffset(0, #matches * ROW),
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ZIndex = 176
+    }, suggestionsFrame)
+
+    for i = 1, #matches do
+        local match = matches[i]
+        local pick = make("TextButton", {
+            Position = UDim2.fromOffset(0, (i - 1) * ROW),
+            Size = UDim2.new(1, -2, 0, ROW - 2),
+            BackgroundColor3 = C.Selected,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false,
+            ZIndex = 177
+        }, results)
+        corner(pick, 9)
+        label(pick, match.label, 16, UDim2.fromOffset(14, 4), UDim2.new(1, -28, 0, 22), Enum.Font.GothamMedium, C.Text)
+        label(pick, match.tab .. "  /  " .. match.section, 12, UDim2.fromOffset(14, 26), UDim2.new(1, -28, 0, 18), Enum.Font.Gotham, C.Muted)
+        pick.MouseEnter:Connect(function() pick.BackgroundTransparency = T.Select end)
+        pick.MouseLeave:Connect(function() pick.BackgroundTransparency = 1 end)
+        pick.MouseButton1Click:Connect(function()
+            activeTab = match.tab
+            refreshNav()
+            closeSearch()
+        end)
+    end
+end
+
+openSearch = function()
+    searchButton.Visible = false
+    searchField.Visible = true
+    searchBox:CaptureFocus()
+end
+
+closeSearch = function()
+    searchQuery = ""
+    searchBox.Text = ""
+    searchField.Visible = false
+    searchButton.Visible = true
+    closeSuggestions()
+    renderPage()
+end
+
+searchButton.MouseButton1Click:Connect(openSearch)
+searchClose.MouseButton1Click:Connect(closeSearch)
+
+searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+    searchQuery = string.lower(searchBox.Text)
+    renderPage()
+    updateSuggestions()
+end)
+searchBox.FocusLost:Connect(function(enterPressed)
+    if enterPressed then
+        updateSuggestions()
+    end
+    if searchBox.Text == "" then
+        task.defer(function()
+            if searchField.Visible and not searchBox:IsFocused() and searchBox.Text == "" then
+                closeSearch()
+            end
+        end)
+    end
+end)
+
+local dragging = false
+local dragInput = nil
+local dragStart = nil
+local startPosition = nil
+dragHandle.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPosition = main.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+dragHandle.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+trackConnection(UserInputService.InputChanged:Connect(function(input)
+    if dragging and input == dragInput then
+        local delta = input.Position - dragStart
+        main.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X, startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
+    end
+end))
+
+renderPage()
+updateFileLabel()
+
+-- refresh nilai info tiap 0.5 detik (Running, FPS, Ping, Players, Server Age, dll)
+do
+    local acc = 0
+    trackConnection(RunService.Heartbeat:Connect(function(dt)
+        acc += dt
+        if acc < 0.5 then return end
+        acc = 0
+        if unloading or not main.Visible then return end
+        for _, entry in ipairs(liveLabels) do
+            local lbl = entry.label
+            if lbl.Parent then
+                local text = tostring(resolveValue(entry.control.value))
+                if lbl.Text ~= text then lbl.Text = text end
+            end
+        end
+    end))
+end
+if not Lucide then
+    task.defer(function()
+    end)
+end
+
+gui.Destroying:Connect(function()
+    if controlState["Config|PREFERENCES & TOOLS|Auto Save"] == true then
+        local name = safeConfigName(selectedConfig)
+        if name then
+            local payload = {version = "1.5.0", controls = controlState}
+            if type(writefile) == "function" and ensureConfigFolder() then
+                pcall(function() writefile(configPath(name), HttpService:JSONEncode(payload)) end)
+            end
+        end
+    end
+end)
+
+local EdgeHubAPI = {
+    Name = "Edge Hub",
+    Version = "1.5",
+    Gui = gui,
+    Main = main,
+    FloatingButton = floatingButton,
+    Unload = unloadUI,
+    Toggle = toggleMainFromFloating,
+    SetVisible = function(visible)
+        if main and main.Parent then
+            main.Visible = visible == true
+        end
+    end
+}
+
+runtimeEnvironment.EdgeHubRuntime = EdgeHubAPI
+return EdgeHubAPI
