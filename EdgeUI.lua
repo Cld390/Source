@@ -21,9 +21,9 @@ if type(previousRuntime) == "table" and type(previousRuntime.Unload) == "functio
     pcall(previousRuntime.Unload)
 end
 
-local LOGO_URL = "https://raw.githubusercontent.com/Cld390/Source/refs/heads/main/file_00000000ae708211bdeba7990af6377c.png"
-local LOGO_URL_FALLBACK = "https://raw.githubusercontent.com/Cld390/Source/main/file_00000000ae708211bdeba7990af6377c.png"
-local LOGO_FILE = "EdgeHub_Claude_Logo.png"
+local LOGO_URL = "https://raw.githubusercontent.com/Cld390/Source/refs/heads/main/file_00000000e7288207b913a102b4848444.png"
+local LOGO_URL_FALLBACK = "https://raw.githubusercontent.com/Cld390/Source/main/file_00000000e7288207b913a102b4848444.png"
+local LOGO_FILE = "KINON_HUB_Logo.png"
 local function resolveLogoAsset()
     local assetGetter = getcustomasset or getsynasset
     local function validPng(data)
@@ -309,7 +309,7 @@ local main = make("Frame", {
     BorderSizePixel = 0,
     ClipsDescendants = true
 }, gui)
-corner(main, 16)
+corner(main, 0)
 stroke(main, GLASS_LINE, 1.2, 0.82)
 
 local scale = make("UIScale", {Scale = 1}, main)
@@ -575,7 +575,7 @@ local logo = make("ImageLabel", {
     ZIndex = 3
 }, header)
 
-label(header, "Edge Hub", 28, UDim2.fromOffset(86, 27), UDim2.fromOffset(220, 36), Enum.Font.GothamBold, C.White)
+label(header, "KINON HUB", 28, UDim2.fromOffset(86, 27), UDim2.fromOffset(220, 36), Enum.Font.GothamBold, C.White)
 
 local selectedConfig = nil
 local configName = "ambient_patch"
@@ -689,6 +689,8 @@ local function refreshNav()
     end
 end
 local controlState = {}
+local activeBoundControls = {}
+local keybindCapture = nil
 local activePopup = nil
 local searchQuery = ""
 local renderPage
@@ -1291,7 +1293,7 @@ local function loadFeatureCoreSource()
             source = downloaded
         end
     end
-    assert(source, "Edge Hub Feature Core tidak ditemukan. Simpan file Edge_Hub_Features_Core.lua atau isi FEATURE_CORE_URL dengan URL raw GitHub.")
+    assert(source, "KINON HUB Feature Core tidak ditemukan. Simpan file Edge_Hub_Features_Core.lua atau isi FEATURE_CORE_URL dengan URL raw GitHub.")
     return source
 end
 
@@ -1364,7 +1366,7 @@ local pages = {
     ["Information"] = {
         left = {
             {title = "ABOUT", items = {
-                item("Script", "info", "Edge Hub"),
+                item("Script", "info", "KINON HUB"),
                 item("Version", "info", "v1.8.0"),
                 item("Interface", "info", "Custom UI"),
                 item("Tabs", "info", function() return #navItems end)
@@ -2472,7 +2474,7 @@ local function makeToggle(parent, x, value, onChanged)
         ZIndex = 4
     }, parent)
     corner(button, 18)
-    stroke(button, value and Color3.fromRGB(235, 237, 241) or Color3.fromRGB(105, 107, 114), 1, 0)
+    local outline = stroke(button, value and Color3.fromRGB(235, 237, 241) or Color3.fromRGB(105, 107, 114), 1, 0)
 
     local knob = make("Frame", {
         Position = value and UDim2.new(1, -27, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
@@ -2484,19 +2486,110 @@ local function makeToggle(parent, x, value, onChanged)
     }, button)
     corner(knob, 14)
 
-    button.MouseButton1Click:Connect(function()
-        value = not value
+    local function applyValue(newValue, notifyChanged)
+        value = newValue == true
         button.BackgroundColor3 = value and Color3.fromRGB(210, 212, 218) or Color3.fromRGB(51, 53, 59)
-        local outline = button:FindFirstChildOfClass("UIStroke")
-        if outline then
-            outline.Color = value and Color3.fromRGB(235, 237, 241) or Color3.fromRGB(105, 107, 114)
-        end
+        outline.Color = value and Color3.fromRGB(235, 237, 241) or Color3.fromRGB(105, 107, 114)
         knob.BackgroundColor3 = value and Color3.fromRGB(43, 44, 49) or Color3.fromRGB(226, 228, 233)
         local goal = value and UDim2.new(1, -27, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
         TweenService:Create(knob, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position = goal}):Play()
-        onChanged(value)
+        if notifyChanged then
+            onChanged(value)
+        end
+        return value
+    end
+
+    button.MouseButton1Click:Connect(function()
+        applyValue(not value, true)
     end)
+    return applyValue
 end
+
+local function keybindCaption(keyName)
+    if type(keyName) ~= "string" or keyName == "" then
+        return "Bind"
+    end
+    return keyName:gsub("Left", "L"):gsub("Right", "R")
+end
+
+local function makeKeybind(parent, rightOffset, controlKey)
+    local stateKey = controlKey .. "|Keybind"
+    local button = make("TextButton", {
+        Name = "ControlKeybind",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -rightOffset, 0.5, 0),
+        Size = UDim2.fromOffset(50, 30),
+        BackgroundColor3 = C.Panel2,
+        BackgroundTransparency = T.Field,
+        BorderSizePixel = 0,
+        Text = keybindCaption(controlState[stateKey]),
+        TextColor3 = C.Muted,
+        TextSize = 12,
+        Font = Enum.Font.GothamMedium,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        AutoButtonColor = false,
+        ZIndex = 5
+    }, parent)
+    corner(button, 7)
+    stroke(button, GLASS_LINE, 1, 0.86)
+    button.MouseButton1Click:Connect(function()
+        if keybindCapture and keybindCapture.button and keybindCapture.button.Parent then
+            keybindCapture.button.Text = keybindCaption(controlState[keybindCapture.stateKey])
+            keybindCapture.button.TextColor3 = C.Muted
+        end
+        keybindCapture = {stateKey = stateKey, button = button}
+        button.Text = "..."
+        button.TextColor3 = C.White
+    end)
+    return button
+end
+
+trackConnection(UserInputService.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Keyboard then
+        return
+    end
+
+    local keyName = input.KeyCode.Name
+    if keybindCapture then
+        local capture = keybindCapture
+        keybindCapture = nil
+        if keyName == "Escape" then
+            if capture.button and capture.button.Parent then
+                capture.button.Text = keybindCaption(controlState[capture.stateKey])
+                capture.button.TextColor3 = C.Muted
+            end
+        elseif keyName == "Backspace" or keyName == "Delete" then
+            setControl(capture.stateKey, "")
+            if capture.button and capture.button.Parent then
+                capture.button.Text = "Bind"
+                capture.button.TextColor3 = C.Muted
+            end
+        elseif keyName ~= "Unknown" then
+            setControl(capture.stateKey, keyName)
+            if capture.button and capture.button.Parent then
+                capture.button.Text = keybindCaption(keyName)
+                capture.button.TextColor3 = C.White
+            end
+        end
+        return
+    end
+
+    if UserInputService:GetFocusedTextBox() or keyName == "Unknown" then
+        return
+    end
+
+    local reverseSlider = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+        or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+    for _, bound in pairs(activeBoundControls) do
+        if controlState[bound.stateKey] == keyName then
+            if bound.kind == "toggle" and bound.trigger then
+                bound.trigger()
+            elseif bound.kind == "slider" and bound.adjust then
+                bound.adjust(reverseSlider and -1 or 1)
+            end
+        end
+    end
+end))
 
 local activeSliderDrag = nil
 
@@ -2582,8 +2675,10 @@ local function makeSlider(parent, x, width, current, minimum, maximum, onChanged
 
     current = snapValue(current)
     local initialRatio = normalizedValue(current)
+    local bindWidth, valueWidth, compactGap = 50, 42, 6
+    local trackRightOffset = 21 + bindWidth + compactGap + valueWidth + compactGap + width
     local track = make("Frame", {
-        Position = UDim2.new(1, -(21 + 36 + 12 + width), 0.5, 0),
+        Position = UDim2.new(1, -trackRightOffset, 0.5, 0),
         AnchorPoint = Vector2.new(0, 0.5),
         Size = UDim2.fromOffset(width, 7),
         BackgroundColor3 = C.Track,
@@ -2611,7 +2706,7 @@ local function makeSlider(parent, x, width, current, minimum, maximum, onChanged
     corner(knob, 10)
 
     local hit = make("TextButton", {
-        Name = "SliderInput",
+        Name = "SliderDragArea",
         Position = UDim2.fromOffset(-10, -19),
         Size = UDim2.new(1, 20, 0, 45),
         BackgroundTransparency = 1,
@@ -2623,8 +2718,38 @@ local function makeSlider(parent, x, width, current, minimum, maximum, onChanged
         ZIndex = 7
     }, track)
 
-    local valueLabel = label(parent, displayValue(current), 15, UDim2.new(1, -(21 + 36), 0.5, 0), UDim2.fromOffset(36, 26), Enum.Font.Gotham, C.Text, Enum.TextXAlignment.Center)
-    valueLabel.AnchorPoint = Vector2.new(0, 0.5)
+    local valueInput = make("TextBox", {
+        Name = "SliderValueInput",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -(21 + bindWidth + compactGap), 0.5, 0),
+        Size = UDim2.fromOffset(valueWidth, 30),
+        BackgroundColor3 = C.Panel2,
+        BackgroundTransparency = T.Field,
+        BorderSizePixel = 0,
+        Text = displayValue(current),
+        PlaceholderText = tostring(minimum),
+        TextColor3 = C.Text,
+        PlaceholderColor3 = C.Dim,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        ClearTextOnFocus = false,
+        ZIndex = 5
+    }, parent)
+    corner(valueInput, 7)
+    stroke(valueInput, GLASS_LINE, 1, 0.86)
+
+    local function setSliderValue(nextValue, notifyChanged)
+        current = snapValue(nextValue)
+        local normalized = normalizedValue(current)
+        fill.Size = UDim2.new(normalized, 0, 1, 0)
+        knob.Position = UDim2.new(normalized, 0, 0.5, 0)
+        valueInput.Text = displayValue(current)
+        if notifyChanged then
+            onChanged(current)
+        end
+        return current
+    end
 
     local function updateFromX(screenX)
         if not track.Parent then
@@ -2632,13 +2757,18 @@ local function makeSlider(parent, x, width, current, minimum, maximum, onChanged
         end
         local trackWidth = math.max(1, track.AbsoluteSize.X)
         local ratio = math.clamp((screenX - track.AbsolutePosition.X) / trackWidth, 0, 1)
-        local value = snapValue(minimum + range * ratio)
-        local normalized = normalizedValue(value)
-        fill.Size = UDim2.new(normalized, 0, 1, 0)
-        knob.Position = UDim2.new(normalized, 0, 0.5, 0)
-        valueLabel.Text = displayValue(value)
-        onChanged(value)
+        setSliderValue(minimum + range * ratio, true)
     end
+
+    valueInput.FocusLost:Connect(function()
+        local typedText = tostring(valueInput.Text or ""):gsub(",", ".")
+        local typedValue = tonumber(typedText)
+        if typedValue then
+            setSliderValue(typedValue, true)
+        else
+            valueInput.Text = displayValue(current)
+        end
+    end)
 
     hit.InputBegan:Connect(function(input)
         local inputType = input.UserInputType
@@ -2663,6 +2793,8 @@ local function makeSlider(parent, x, width, current, minimum, maximum, onChanged
         end
         updateFromX(input.Position.X)
     end)
+
+    return setSliderValue, stepSize
 end
 
 local HEAD_HEIGHT = 43
@@ -2672,7 +2804,7 @@ local ACTION_TILE_HEIGHT = 46
 local CONFIG_TILE_HEIGHT = 64
 local BLOCK_PADDING = 20
 
-local labelReserve = {toggle = 92, slider = 206, input = 140, dropdown = 160, multidrop = 160, button = 70, info = 190, color = 92}
+local labelReserve = {toggle = 156, slider = 216, input = 140, dropdown = 160, multidrop = 160, button = 70, info = 190, color = 92}
 
 local function resolveValue(value)
     if type(value) == "function" then
@@ -2803,10 +2935,12 @@ local function buildConfigTile(grid, name, index)
 end
 
 local function buildSection(column, sectionData, sectionIndex, columnName)
-    local sectionMatches = string.find(string.lower(sectionData.title), searchQuery, 1, true) ~= nil
+    local sectionTitle = string.lower(tostring(sectionData.title or ""))
+    local sectionMatches = searchQuery ~= "" and string.find(sectionTitle, searchQuery, 1, true) ~= nil
     local matchingItems = {}
     for _, control in ipairs(sectionData.items) do
-        if searchQuery == "" or sectionMatches or string.find(string.lower(control.label), searchQuery, 1, true) then
+        local controlLabel = string.lower(tostring(control.label or ""))
+        if searchQuery == "" or sectionMatches or string.find(controlLabel, searchQuery, 1, true) ~= nil then
             table.insert(matchingItems, control)
         end
     end
@@ -2905,9 +3039,18 @@ local function buildSection(column, sectionData, sectionIndex, columnName)
             if control.transient and control.get then value = control.get() end
 
             if control.type == "toggle" then
-                makeToggle(row, 0, value == true, function(newValue)
+                local applyToggle = makeToggle(row, 0, value == true, function(newValue)
                     setControl(key, newValue)
                 end)
+                local bindOffset = control.colorLabel and 127 or 87
+                makeKeybind(row, bindOffset, key)
+                activeBoundControls[key] = {
+                    stateKey = key .. "|Keybind",
+                    kind = "toggle",
+                    trigger = function()
+                        applyToggle(not (controlState[key] == true), true)
+                    end
+                }
                 if control.colorLabel then
                     local colorKey = activeTab .. "|" .. sectionData.title .. "|" .. control.colorLabel
                     if controlState[colorKey] == nil then
@@ -2916,7 +3059,7 @@ local function buildSection(column, sectionData, sectionIndex, columnName)
                     local swatch = make("TextButton", {
                         Name = "ColorSwatch",
                         AnchorPoint = Vector2.new(1, 0.5),
-                        Position = UDim2.new(1, -(21 + 58 + 12), 0.5, 0),
+                        Position = UDim2.new(1, -(21 + 58 + 10), 0.5, 0),
                         Size = UDim2.fromOffset(30, 30),
                         BackgroundColor3 = hexToColor(controlState[colorKey]),
                         BorderSizePixel = 0,
@@ -2959,9 +3102,18 @@ local function buildSection(column, sectionData, sectionIndex, columnName)
             elseif control.type == "slider" then
                 local minValue = control.min or 0
                 local maxValue = control.max or 100
-                makeSlider(row, 0, 125, tonumber(value) or minValue, minValue, maxValue, function(newValue)
+                local setSliderValue, stepSize = makeSlider(row, 0, 74, tonumber(value) or minValue, minValue, maxValue, function(newValue)
                     setControl(key, newValue)
                 end, control.step or 1)
+                makeKeybind(row, 21, key)
+                activeBoundControls[key] = {
+                    stateKey = key .. "|Keybind",
+                    kind = "slider",
+                    adjust = function(direction)
+                        local baseValue = tonumber(controlState[key]) or minValue
+                        setSliderValue(math.clamp(baseValue + stepSize * direction, minValue, maxValue), true)
+                    end
+                }
             elseif control.type == "info" then
                 local infoLabel = label(row, tostring(resolveValue(control.value)), 15, UDim2.new(1, -22, 0.5, 0), UDim2.fromOffset(190, 26), Enum.Font.Gotham, C.White, Enum.TextXAlignment.Right)
                 infoLabel.AnchorPoint = Vector2.new(1, 0.5)
@@ -3062,6 +3214,8 @@ local function hasContent(column)
 end
 
 renderPage = function()
+    keybindCapture = nil
+    table.clear(activeBoundControls)
     closePopup()
     table.clear(liveLabels)
     for _, column in ipairs({leftScroll, rightScroll}) do
@@ -3098,38 +3252,61 @@ local function closeSuggestions()
     end
 end
 
+local function normalizeSearch(value)
+    local text = string.lower(tostring(value or ""))
+    return (text:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function containsSearch(value, query)
+    return query ~= "" and string.find(normalizeSearch(value), query, 1, true) ~= nil
+end
+
 local function updateSuggestions()
     closeSuggestions()
     if searchQuery == "" or not searchField.Visible then return end
 
     local matches = {}
+    -- Follow the visible tab order so the result order is stable between searches.
     for _, navItem in ipairs(navItems) do
         local tabName = navItem[1]
-        if string.find(string.lower(tabName), searchQuery, 1, true) then
+        local page = pages[tabName]
+        if containsSearch(tabName, searchQuery) then
             table.insert(matches, {tab = tabName, label = tabName, section = "TAB", isTab = true})
         end
-    end
-    for tabName, page in pairs(pages) do
-        for _, side in ipairs({page.left or {}, page.right or {}}) do
-            for _, section in ipairs(side) do
-                for _, control in ipairs(section.items) do
-                    if string.find(string.lower(control.label), searchQuery, 1, true) then
-                        table.insert(matches, {tab = tabName, label = control.label, section = section.title})
+        if page then
+            for _, side in ipairs({page.left or {}, page.right or {}}) do
+                for _, section in ipairs(side) do
+                    if containsSearch(section.title, searchQuery) then
+                        table.insert(matches, {
+                            tab = tabName,
+                            label = section.title,
+                            section = "SECTION",
+                            isSection = true
+                        })
+                    end
+                    for _, control in ipairs(section.items or {}) do
+                        if containsSearch(control.label, searchQuery) then
+                            table.insert(matches, {
+                                tab = tabName,
+                                label = tostring(control.label or "Control"),
+                                section = section.title,
+                                isControl = true
+                            })
+                        end
                     end
                 end
             end
         end
     end
-    if #matches == 0 then return end
 
     local mainSize = main.AbsoluteSize / scale.Scale
     local fieldPos = toMainSpace(searchField.AbsolutePosition)
     local fieldSize = searchField.AbsoluteSize / scale.Scale
     local ROW = 52
-    local width = math.max(fieldSize.X, 340)
+    local width = math.min(math.max(fieldSize.X, 340), math.max(200, mainSize.X - 20))
     local x = math.clamp(fieldPos.X + fieldSize.X - width, 10, math.max(10, mainSize.X - width - 10))
     local y = fieldPos.Y + fieldSize.Y + 10
-    local visibleCount = math.min(#matches, 6)
+    local visibleCount = math.max(1, math.min(#matches, 6))
     local height = 42 + visibleCount * ROW + 8
     height = math.max(64, math.min(height, mainSize.Y - y - 12))
 
@@ -3163,10 +3340,17 @@ local function updateSuggestions()
         BorderSizePixel = 0,
         ScrollBarThickness = #matches > visibleCount and 3 or 0,
         ScrollBarImageColor3 = C.Muted,
-        CanvasSize = UDim2.fromOffset(0, #matches * ROW),
+        CanvasSize = UDim2.fromOffset(0, math.max(1, #matches) * ROW),
         ScrollingDirection = Enum.ScrollingDirection.Y,
         ZIndex = 176
     }, suggestionsFrame)
+
+    if #matches == 0 then
+        label(results, "No matching tabs, sections, or controls", 14,
+            UDim2.fromOffset(12, 0), UDim2.new(1, -24, 0, ROW),
+            Enum.Font.Gotham, C.Muted, Enum.TextXAlignment.Center)
+        return
+    end
 
     for i = 1, #matches do
         local match = matches[i]
@@ -3188,7 +3372,14 @@ local function updateSuggestions()
         pick.MouseButton1Click:Connect(function()
             activeTab = match.tab
             refreshNav()
-            closeSearch()
+            if match.isTab then
+                -- A tab result should open the complete tab rather than filter it by the tab name.
+                searchQuery = ""
+                searchBox.Text = ""
+            end
+            closeSuggestions()
+            renderPage()
+            searchBox:ReleaseFocus()
         end)
     end
 end
@@ -3212,48 +3403,83 @@ searchButton.MouseButton1Click:Connect(openSearch)
 searchClose.MouseButton1Click:Connect(closeSearch)
 
 searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-    searchQuery = string.lower(searchBox.Text)
+    searchQuery = normalizeSearch(searchBox.Text)
     renderPage()
     updateSuggestions()
 end)
 searchBox.FocusLost:Connect(function(enterPressed)
-    if enterPressed then
+    if enterPressed and searchQuery ~= "" then
         updateSuggestions()
-    end
-    if searchBox.Text == "" then
-        task.defer(function()
-            if searchField.Visible and not searchBox:IsFocused() and searchBox.Text == "" then
-                closeSearch()
-            end
-        end)
     end
 end)
 
-local dragging = false
-local dragInput = nil
-local dragStart = nil
-local startPosition = nil
-dragHandle.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-        dragStart = input.Position
-        startPosition = main.Position
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then
-                dragging = false
-            end
-        end)
+-- Drag from anywhere in the header except the search controls. Using global input
+-- events avoids losing the drag when a touch/mouse pointer leaves the small handle.
+local dragState = nil
+local function pointInside(object, point)
+    if not object or not object.Visible then return false end
+    local pos, size = object.AbsolutePosition, object.AbsoluteSize
+    return point.X >= pos.X and point.X <= pos.X + size.X
+        and point.Y >= pos.Y and point.Y <= pos.Y + size.Y
+end
+
+trackConnection(UserInputService.InputBegan:Connect(function(input)
+    local inputType = input.UserInputType
+    if inputType ~= Enum.UserInputType.MouseButton1 and inputType ~= Enum.UserInputType.Touch then
+        return
     end
-end)
-dragHandle.InputChanged:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-        dragInput = input
-    end
-end)
+    if not main.Visible or not header.Visible then return end
+
+    local point = Vector2.new(input.Position.X, input.Position.Y)
+    if not pointInside(header, point) then return end
+    if pointInside(searchButton, point) or pointInside(searchField, point) then return end
+
+    dragState = {
+        inputType = inputType,
+        inputObject = input,
+        startPoint = point,
+        startMainPosition = main.AbsolutePosition - gui.AbsolutePosition,
+        startPosition = main.Position,
+        mainSize = main.AbsoluteSize
+    }
+end))
+
 trackConnection(UserInputService.InputChanged:Connect(function(input)
-    if dragging and input == dragInput then
-        local delta = input.Position - dragStart
-        main.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X, startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
+    local drag = dragState
+    if not drag then return end
+
+    local isMouseMove = drag.inputType == Enum.UserInputType.MouseButton1
+        and input.UserInputType == Enum.UserInputType.MouseMovement
+    local isTouchMove = drag.inputType == Enum.UserInputType.Touch
+        and input.UserInputType == Enum.UserInputType.Touch
+        and input == drag.inputObject
+    if not isMouseMove and not isTouchMove then return end
+
+    local point = Vector2.new(input.Position.X, input.Position.Y)
+    local delta = point - drag.startPoint
+    local guiSize = gui.AbsoluteSize
+    local targetX = math.clamp(drag.startMainPosition.X + delta.X, 0, math.max(0, guiSize.X - drag.mainSize.X))
+    local targetY = math.clamp(drag.startMainPosition.Y + delta.Y, 0, math.max(0, guiSize.Y - drag.mainSize.Y))
+    -- Preserve the original scale components so the window stays centered
+    -- correctly on resized/mobile viewports while still following pointer pixels.
+    main.Position = UDim2.new(
+        drag.startPosition.X.Scale,
+        drag.startPosition.X.Offset + (targetX - drag.startMainPosition.X),
+        drag.startPosition.Y.Scale,
+        drag.startPosition.Y.Offset + (targetY - drag.startMainPosition.Y)
+    )
+end))
+
+trackConnection(UserInputService.InputEnded:Connect(function(input)
+    local drag = dragState
+    if not drag then return end
+    local endedMouse = drag.inputType == Enum.UserInputType.MouseButton1
+        and input.UserInputType == Enum.UserInputType.MouseButton1
+    local endedTouch = drag.inputType == Enum.UserInputType.Touch
+        and input.UserInputType == Enum.UserInputType.Touch
+        and input == drag.inputObject
+    if endedMouse or endedTouch then
+        dragState = nil
     end
 end))
 
@@ -3304,7 +3530,7 @@ gui.Destroying:Connect(function()
 end)
 
 local EdgeHubAPI = {
-    Name = "Edge Hub",
+    Name = "KINON HUB",
     Version = "1.5",
     Gui = gui,
     Main = main,
