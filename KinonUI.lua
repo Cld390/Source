@@ -313,6 +313,7 @@ corner(main, 0)
 stroke(main, GLASS_LINE, 1.2, 0.82)
 
 local scale = make("UIScale", {Scale = 1}, main)
+local apiScaleMultiplier = 1
 local camera = workspace.CurrentCamera
 local function resizeToViewport()
     camera = workspace.CurrentCamera
@@ -325,12 +326,12 @@ local function resizeToViewport()
         local fitW = math.max(0.35, (viewport.X - 16) / DESIGN_W)
         local fit = math.min(fitW, math.clamp(viewport.Y / 720, 0.5, 0.8))
         local height = math.clamp((viewport.Y * 0.86) / fit, 460, DESIGN_H)
-        scale.Scale = math.min(fit, (viewport.Y - 16) / height)
+        scale.Scale = math.min(fit, (viewport.Y - 16) / height) * apiScaleMultiplier
         main.Size = UDim2.fromOffset(DESIGN_W, height)
     else
         local fitX = math.max(0.35, (viewport.X - 20) / DESIGN_W)
         local fitY = math.max(0.35, (viewport.Y - 20) / DESIGN_H)
-        scale.Scale = math.min(1, fitX, fitY)
+        scale.Scale = math.min(1, fitX, fitY) * apiScaleMultiplier
     end
 end
 resizeToViewport()
@@ -575,7 +576,7 @@ local logo = make("ImageLabel", {
     ZIndex = 3
 }, header)
 
-label(header, "KINON HUB", 28, UDim2.fromOffset(86, 27), UDim2.fromOffset(220, 36), Enum.Font.GothamBold, C.White)
+local headerTitle = label(header, "KINON HUB", 28, UDim2.fromOffset(86, 27), UDim2.fromOffset(220, 36), Enum.Font.GothamBold, C.White)
 
 local selectedConfig = nil
 local configName = "ambient_patch"
@@ -3031,7 +3032,7 @@ local function buildSection(column, sectionData, sectionIndex, columnName)
             if control.type == "input" and control.wide then reserve = 200 end
             label(row, control.label, 16, UDim2.fromOffset(22, 0), UDim2.new(1, -(22 + reserve), 1, 0), Enum.Font.Gotham, C.Text)
 
-            local key = activeTab .. "|" .. sectionData.title .. "|" .. control.label
+            local key = control.apiKey or (activeTab .. "|" .. sectionData.title .. "|" .. control.label)
             if controlState[key] == nil and control.type ~= "info" and not control.transient then
                 controlState[key] = control.value
             end
@@ -3041,6 +3042,10 @@ local function buildSection(column, sectionData, sectionIndex, columnName)
             if control.type == "toggle" then
                 local applyToggle = makeToggle(row, 0, value == true, function(newValue)
                     setControl(key, newValue)
+                    if type(control.callback) == "function" then
+                        local ok, err = pcall(control.callback, newValue)
+                        if not ok then warn("[KINON HUB] Toggle callback error: " .. tostring(err)) end
+                    end
                 end)
                 local bindOffset = control.colorLabel and 127 or 87
                 makeKeybind(row, bindOffset, key)
@@ -3104,6 +3109,10 @@ local function buildSection(column, sectionData, sectionIndex, columnName)
                 local maxValue = control.max or 100
                 local setSliderValue, stepSize = makeSlider(row, 0, 74, tonumber(value) or minValue, minValue, maxValue, function(newValue)
                     setControl(key, newValue)
+                    if type(control.callback) == "function" then
+                        local ok, err = pcall(control.callback, newValue)
+                        if not ok then warn("[KINON HUB] Slider callback error: " .. tostring(err)) end
+                    end
                 end, control.step or 1)
                 makeKeybind(row, 21, key)
                 activeBoundControls[key] = {
@@ -3191,15 +3200,26 @@ local function buildSection(column, sectionData, sectionIndex, columnName)
                 local actionButton = make("TextButton", {
                     AnchorPoint = Vector2.new(1, 0.5),
                     Position = UDim2.new(1, -15, 0.5, 0),
-                    Size = UDim2.fromOffset(35, 38),
-                    BackgroundTransparency = 1,
+                    Size = UDim2.fromOffset(82, 34),
+                    BackgroundColor3 = C.Panel2,
+                    BackgroundTransparency = T.Field,
                     BorderSizePixel = 0,
-                    Text = "",
+                    Text = control.buttonText or "Run",
+                    TextColor3 = C.Text,
+                    Font = Enum.Font.GothamMedium,
+                    TextSize = 13,
                     AutoButtonColor = false,
                     ZIndex = 4
                 }, row)
-                lucideIcon(actionButton, "chevron-right", 18, UDim2.new(0.5, 0, 0.5, 0), C.Text, Vector2.new(0.5, 0.5))
+                corner(actionButton, 9)
+                stroke(actionButton, GLASS_LINE, 1, 0.82)
+                actionButton.MouseEnter:Connect(function() actionButton.BackgroundTransparency = T.Select end)
+                actionButton.MouseLeave:Connect(function() actionButton.BackgroundTransparency = T.Field end)
                 actionButton.MouseButton1Click:Connect(function()
+                    if type(control.callback) == "function" then
+                        local ok, err = pcall(control.callback)
+                        if not ok then warn("[KINON HUB] Button callback error: " .. tostring(err)) end
+                    end
                 end)
             end
         end
@@ -3242,6 +3262,224 @@ renderPage = function()
     if not hasContent(rightScroll) then
         label(rightScroll, "No results found", 15, UDim2.fromOffset(12, 18), UDim2.new(1, -24, 0, 30), Enum.Font.Gotham, C.Muted)
     end
+end
+
+local KINONWindowHandle
+local apiRenderQueued = false
+local function queueApiRender()
+    if apiRenderQueued then return end
+    apiRenderQueued = true
+    task.defer(function()
+        apiRenderQueued = false
+        if not unloading and renderPage then
+            renderPage()
+        end
+    end)
+end
+
+local function addApiNavigationTab(tabName, iconName)
+    if navButtons[tabName] then return navButtons[tabName] end
+    iconName = tostring(iconName or "box")
+    local button = make("TextButton", {
+        Name = tabName:gsub("%W", "") .. "Tab",
+        Size = UDim2.new(1, 0, 0, 49),
+        BackgroundColor3 = C.Selected,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
+        LayoutOrder = #navItems + 1
+    }, navScroll)
+    corner(button, 10)
+    lucideIcon(button, iconName, 22, UDim2.new(0, 17, 0.5, 0), C.Text, Vector2.new(0, 0.5))
+    label(button, tabName, 17, UDim2.fromOffset(55, 0), UDim2.new(1, -65, 1, 0), Enum.Font.Gotham, C.Text)
+    navButtons[tabName] = button
+    table.insert(navItems, {tabName, iconName})
+    button.MouseButton1Click:Connect(function()
+        activeTab = tabName
+        refreshNav()
+        if renderPage then renderPage() end
+    end)
+    return button
+end
+
+local function addApiControl(tabName, controlType, options)
+    options = type(options) == "table" and options or {}
+    local page = pages[tabName]
+    if not page then
+        page = {left = {}, right = {}}
+        pages[tabName] = page
+    end
+
+    local side = string.lower(tostring(options.Side or options.Column or "Left"))
+    local columnName = (side == "right" and "right") or "left"
+    local sectionName = tostring(options.Section or "CUSTOM CONTROLS")
+    local sections = page[columnName]
+    local section
+    for _, currentSection in ipairs(sections) do
+        if currentSection.title == sectionName then
+            section = currentSection
+            break
+        end
+    end
+    if not section then
+        section = {title = sectionName, items = {}}
+        table.insert(sections, section)
+    end
+
+    local controlName = tostring(options.Name or options.Title or options.Text or controlType)
+    local flag = tostring(options.Flag or (tabName .. "_" .. sectionName .. "_" .. controlName))
+    local apiKey = "API|" .. tabName .. "|" .. flag
+    local defaultValue = options.Default
+    if defaultValue == nil then defaultValue = options.CurrentValue end
+    if defaultValue == nil then defaultValue = options.Value end
+    if controlType == "toggle" and defaultValue == nil then defaultValue = false end
+    if controlType == "slider" and defaultValue == nil then defaultValue = tonumber(options.Min) or 0 end
+
+    local minimum = tonumber(options.Min)
+    local maximum = tonumber(options.Max)
+    local step = tonumber(options.Increment or options.Step) or 1
+    local control = item(controlName, controlType, defaultValue, minimum, maximum, nil, step)
+    control.apiKey = apiKey
+    control.callback = options.Callback or options.Function
+    control.buttonText = options.ButtonText or options.ActionText or "Run"
+    table.insert(section.items, control)
+    if controlType ~= "button" and controlState[apiKey] == nil then
+        controlState[apiKey] = defaultValue
+    end
+
+    local handle = {
+        Name = controlName,
+        Flag = flag,
+        Type = controlType,
+        Control = control
+    }
+    function handle:GetValue()
+        return controlState[apiKey]
+    end
+    function handle:SetValue(value, fireCallback)
+        if controlType == "toggle" then
+            value = value == true
+        elseif controlType == "slider" then
+            local minValue = minimum or 0
+            local maxValue = maximum or 100
+            value = math.clamp(tonumber(value) or minValue, minValue, maxValue)
+            local stepValue = math.max(step, 0.000001)
+            value = minValue + math.floor(((value - minValue) / stepValue) + 0.5) * stepValue
+        end
+        controlState[apiKey] = value
+        if controlType ~= "button" then setControl(apiKey, value) end
+        if fireCallback == true and type(control.callback) == "function" then
+            local ok, err = pcall(control.callback, value)
+            if not ok then warn("[KINON HUB] API callback error: " .. tostring(err)) end
+        end
+        queueApiRender()
+        return value
+    end
+    function handle:Destroy()
+        for index, candidate in ipairs(section.items) do
+            if candidate == control then
+                table.remove(section.items, index)
+                break
+            end
+        end
+        controlState[apiKey] = nil
+        queueApiRender()
+    end
+    control.Handle = handle
+    queueApiRender()
+    return handle
+end
+
+local function createApiTab(tabOptions)
+    tabOptions = type(tabOptions) == "table" and tabOptions or {Name = tostring(tabOptions or "Tab")}
+    local tabName = tostring(tabOptions.Name or tabOptions.Title or "Tab")
+    if not pages[tabName] then
+        pages[tabName] = {left = {}, right = {}}
+    end
+    addApiNavigationTab(tabName, tabOptions.Icon)
+
+    local tabHandle = {Name = tabName}
+    function tabHandle:CreateToggle(options)
+        return addApiControl(tabName, "toggle", options)
+    end
+    function tabHandle:CreateSlider(options)
+        return addApiControl(tabName, "slider", options)
+    end
+    function tabHandle:CreateButton(options)
+        return addApiControl(tabName, "button", options)
+    end
+    function tabHandle:CreateLabel(options)
+        options = type(options) == "table" and options or {Name = tostring(options or "Info"), Text = tostring(options or "")}
+        local handle = addApiControl(tabName, "info", {
+            Name = options.Name or options.Title or "Info",
+            Side = options.Side,
+            Column = options.Column,
+            Section = options.Section,
+            Flag = options.Flag
+        })
+        handle.Control.value = options.Text or options.Value or ""
+        queueApiRender()
+        return handle
+    end
+    return tabHandle
+end
+
+local KINONUI = {}
+function KINONUI:CreateWindow(options)
+    options = type(options) == "table" and options or {}
+    if KINONWindowHandle then
+        return KINONWindowHandle
+    end
+    local windowName = options.Name or options.Title
+    if type(windowName) == "string" and windowName ~= "" then
+        headerTitle.Text = windowName
+    end
+    if typeof(options.Size) == "UDim2" then
+        local requestedWidth = options.Size.X.Offset
+        local requestedHeight = options.Size.Y.Offset
+        if requestedWidth <= 0 then requestedWidth = DESIGN_W * options.Size.X.Scale end
+        if requestedHeight <= 0 then requestedHeight = DESIGN_H * options.Size.Y.Scale end
+        if requestedWidth > 0 and requestedHeight > 0 then
+            apiScaleMultiplier = math.clamp(math.min(requestedWidth / DESIGN_W, requestedHeight / DESIGN_H), 0.3, 1)
+            resizeToViewport()
+        end
+    end
+    if options.Visible ~= nil then
+        main.Visible = options.Visible == true
+    end
+
+    KINONWindowHandle = {
+        Name = tostring(windowName or "KINON HUB"),
+        Subtitle = options.Subtitle,
+        Gui = gui,
+        Main = main,
+        Size = main.Size
+    }
+    function KINONWindowHandle:CreateTab(tabOptions)
+        return createApiTab(tabOptions)
+    end
+    function KINONWindowHandle:GetTab(name)
+        local tabName = tostring(name or "")
+        if not pages[tabName] then return nil end
+        return createApiTab({Name = tabName})
+    end
+    function KINONWindowHandle:SetVisible(visible)
+        main.Visible = visible == true
+    end
+    function KINONWindowHandle:Unload()
+        unloadUI()
+    end
+    return KINONWindowHandle
+end
+
+KINONUI.Name = "KINON HUB UI"
+KINONUI.Version = "1.0.0"
+KINONUI.Gui = gui
+KINONUI.Main = main
+KINONUI.CreateTab = function(_, options)
+    local window = KINONUI:CreateWindow({})
+    return window:CreateTab(options)
 end
 
 local suggestionsFrame
@@ -3542,7 +3780,15 @@ local EdgeHubAPI = {
         if main and main.Parent then
             main.Visible = visible == true
         end
-    end
+    end,
+    CreateWindow = function(self, options)
+        return KINONUI:CreateWindow(options)
+    end,
+    CreateTab = function(self, options)
+        local window = KINONUI:CreateWindow({})
+        return window:CreateTab(options)
+    end,
+    UI = KINONUI
 }
 
 runtimeEnvironment.EdgeHubRuntime = EdgeHubAPI
